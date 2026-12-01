@@ -46,6 +46,7 @@ pub(crate) fn dash() -> &'static mut Dash {
 
 pub(crate) fn refresh_dash() {
     let d = dash();
+    let keep_selected = selected_paths(); // a thumbnail finishing must not wipe a Ctrl+click selection
     let mut history = history_read().unwrap_or_default();
     // forget entries whose file is gone; only a definite "not found" counts, so an unplugged drive keeps its entries
     let before = history.len();
@@ -104,6 +105,12 @@ pub(crate) fn refresh_dash() {
             it.iImage = i as i32;
             it.pszText = name.as_mut_ptr();
             SendMessageW(d.list, LVM_INSERTITEMW, 0, &it as *const _ as isize);
+            if keep_selected.contains(&t.path) {
+                let mut st: LVITEMW = mem::zeroed();
+                st.stateMask = LVIS_SELECTED;
+                st.state = LVIS_SELECTED;
+                SendMessageW(d.list, LVM_SETITEMSTATE, i, &st as *const _ as isize);
+            }
         }
         ShowWindow(d.empty, if d.items.is_empty() { SW_SHOW } else { SW_HIDE });
         EnableMenuItem(GetMenu(d.hwnd), IDC_CLEAR as u32, MF_BYCOMMAND | if !d.items.is_empty() { MF_ENABLED } else { MF_GRAYED });
@@ -130,8 +137,33 @@ pub(crate) fn item_path(i: usize) -> Option<String> {
     dash().items.get(i).map(|t| t.path.clone())
 }
 
-pub(crate) fn remove_item(path: &str) {
-    history_remove(path);
+/// Every selected thumbnail (Ctrl+click, Shift+click, Ctrl+A), in list order.
+pub(crate) fn selected_paths() -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut i = usize::MAX; // -1: start from the top
+    loop {
+        let next = unsafe { SendMessageW(dash().list, LVM_GETNEXTITEM, i, LVNI_SELECTED as isize) };
+        // the list answers with a bigger index each time; anything else (no list yet) ends the walk
+        if next < 0 || (i != usize::MAX && next as usize <= i) {
+            return paths;
+        }
+        i = next as usize;
+        paths.extend(item_path(i));
+    }
+}
+
+/// A group of files is opened like a drop: at most 10 at once.
+pub(crate) fn open_all(paths: &[String]) {
+    for p in paths.iter().take(10) {
+        open_gif(p);
+    }
+}
+
+pub(crate) fn remove_items(paths: &[String]) {
+    if let Some(mut h) = history_read() {
+        h.retain(|p| !paths.iter().any(|q| q.eq_ignore_ascii_case(p)));
+        history_save(&h); // one write for the whole selection
+    }
     refresh_dash();
 }
 
@@ -178,10 +210,18 @@ pub(crate) fn context_menu_dash(hwnd: HWND, lp: LPARAM) {
         let add = |flags: u32, id: usize, text: &str| {
             AppendMenuW(menu, flags, id, wide(&tr(text)).as_ptr());
         };
+        // the menu acts on the whole selection when the item under the cursor is part of it
+        let sel = selected_paths();
+        let paths = match item.and_then(item_path) {
+            Some(p) if sel.contains(&p) => sel,
+            Some(p) => vec![p],
+            None => Vec::new(),
+        };
         if let Some(i) = item {
-            let exists = Path::new(&dash().items[i].path).exists();
+            let exists = paths.len() == 1 && Path::new(&dash().items[i].path).exists();
             add(MF_STRING, IDM_OPEN, "Open");
             add(MF_STRING | if exists { 0 } else { MF_GRAYED }, IDM_FOLDER, "Show in folder");
+            add(MF_STRING, IDM_COPYFILE, "Copy file");
             add(MF_STRING, IDM_COPYPATH, "Copy path");
             add(MF_SEPARATOR, 0, "");
             add(MF_STRING, IDM_REMOVE, "Remove from history");
@@ -190,21 +230,21 @@ pub(crate) fn context_menu_dash(hwnd: HWND, lp: LPARAM) {
             add(MF_STRING, IDM_ADD, "Add image");
             add(MF_STRING, IDM_PASTE, "Paste image or link\tCtrl+V");
         }
-        // the list can be refreshed while the menu is open, so remember the path now, not the index
-        let path = item.and_then(item_path);
+        // the list can be refreshed while the menu is open, so the paths were taken before it, not the indexes
         let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
         DestroyMenu(menu);
-        match (id as usize, path) {
-            (IDM_OPEN, Some(p)) => open_gif(&p),
-            (IDM_FOLDER, Some(p)) => show_in_folder(&p),
-            (IDM_COPYPATH, Some(p)) => copy_text(hwnd, &p),
-            (IDM_REMOVE, Some(p)) => remove_item(&p),
-            (IDM_ADD, _) => {
+        match id as usize {
+            IDM_OPEN => open_all(&paths),
+            IDM_FOLDER if paths.len() == 1 => show_in_folder(&paths[0]),
+            IDM_COPYFILE => copy_files(hwnd, &paths),
+            IDM_COPYPATH if !paths.is_empty() => copy_text(hwnd, &paths.join("\r\n")),
+            IDM_REMOVE => remove_items(&paths),
+            IDM_ADD => {
                 for p in open_dialog(hwnd, true) {
                     open_gif(&p);
                 }
             }
-            (IDM_PASTE, _) => paste(),
+            IDM_PASTE => paste(),
             _ => {}
         }
     }
@@ -310,7 +350,23 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             0
         }
         WM_HOTKEY => {
-            toggle_all();
+            if wp == 2 {
+                toggle_lock_all();
+            } else {
+                toggle_all();
+            }
+            0
+        }
+        WM_COMMAND if wp & 0xFFFF == IDC_WIN_LOCK => {
+            toggle_lock_all();
+            0
+        }
+        WM_COMMAND if wp & 0xFFFF == IDC_WIN_REOPEN => {
+            reopen_closed();
+            0
+        }
+        WM_COMMAND if wp & 0xFFFF == IDC_AUTOSTART => {
+            toggle_autostart(hwnd);
             0
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_MIN => {
@@ -412,11 +468,12 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
 
 unsafe fn show_how_to(hwnd: HWND) {
     // one translated line per entry; "" is a blank line between the sections
-    const LINES: [&str; 20] = [
+    const LINES: [&str; 23] = [
         "OPEN AN IMAGE",
         "\u{2022} Use File > Add image, drop a file here, or double-click a thumbnail.",
         "\u{2022} Ctrl+V pastes a screenshot, a copied file, or an image link (http / https).",
         "\u{2022} Right-click a thumbnail: Open, Show in folder, Copy path (Ctrl+C), Remove (Delete).",
+        "\u{2022} Ctrl+click or Shift+click selects several thumbnails (Ctrl+A selects all). Enter opens them, Delete removes them, Ctrl+C copies the files.",
         "\u{2022} Right-click an empty spot for Add image and Paste.",
         "",
         "ON AN IMAGE",
@@ -426,10 +483,12 @@ unsafe fn show_how_to(hwnd: HWND) {
         "\u{2022} Drop another file on the image to replace it.",
         "\u{2022} Right-click for the menu: scale, opacity, rotate / flip, pause, lock, always on top, copy image, show in folder, replace image, dashboard, close and quit.",
         "\u{2022} Keys: Esc closes, Space pauses, Left / Right step one frame, - / + change the speed, Up / Down change the opacity, Ctrl+C copies the image.",
+        "\u{2022} Double-click an image to switch between fit-to-screen and 100%. Keys: 0 fits, 1 shows 100%, Ctrl+Shift+C copies the file, Ctrl+Shift+T reopens the window you closed last.",
         "",
         "LOCK WINDOW",
         "\u{2022} A locked image is click-through, so it never gets in the way.",
         "\u{2022} To unlock it, hold Ctrl and click the image.",
+        "\u{2022} Ctrl+Alt+L locks or unlocks every window at once, from any app.",
         "",
         "FOUND A PROBLEM?",
         "\u{2022} Use Help > Report a bug to open the issue page on GitHub.",
@@ -473,6 +532,12 @@ unsafe fn toggle_restore(hwnd: HWND) {
     }
 }
 
+unsafe fn toggle_autostart(hwnd: HWND) {
+    let on = !autostart_on();
+    set_autostart(on);
+    CheckMenuItem(GetMenu(hwnd), IDC_AUTOSTART as u32, MF_BYCOMMAND | if autostart_on() { MF_CHECKED } else { MF_UNCHECKED });
+}
+
 unsafe fn fill_window_menu(wp: WPARAM) {
     let m = wp as HMENU;
     while DeleteMenu(m, 0, MF_BYPOSITION) != 0 {}
@@ -487,28 +552,31 @@ unsafe fn fill_window_menu(wp: WPARAM) {
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     let on = if names.is_empty() { MF_GRAYED } else { 0 };
     AppendMenuW(m, MF_STRING | on, IDC_WIN_TOGGLE, wide(&tr("Hide / show all windows	Ctrl+Alt+G")).as_ptr());
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_LOCK, wide(&tr("Lock / unlock all windows\tCtrl+Alt+L")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_MIN, wide(&tr("Minimize all")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_RESTORE, wide(&tr("Restore all")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_CLOSE, wide(&tr("Close all windows")).as_ptr());
+    let reopen = if CLOSED.get().is_empty() { MF_GRAYED } else { 0 };
+    AppendMenuW(m, MF_STRING | reopen, IDC_WIN_REOPEN, wide(&tr("Reopen closed window\tCtrl+Shift+T")).as_ptr());
 }
 
 unsafe fn on_list_notify(hwnd: HWND, lp: LPARAM) {
     let nm = &*(lp as *const NMHDR);
     if nm.hwndFrom == dash().list {
         if nm.code == LVN_ITEMACTIVATE {
-            if let Some(p) = item_path((*(lp as *const NMITEMACTIVATE)).iItem as usize) {
-                open_gif(&p); // an unreadable file is dropped from the list once its decode fails
+            // Enter opens every selected thumbnail; a double-click has just selected the one it hit.
+            // An unreadable file is dropped from the list once its decode fails.
+            let mut paths = selected_paths();
+            if paths.is_empty() {
+                paths.extend(item_path((*(lp as *const NMITEMACTIVATE)).iItem as usize));
             }
+            open_all(&paths);
         } else if nm.code == LVN_KEYDOWN {
             let key = (*(lp as *const NMLVKEYDOWN)).wVKey;
             if key == VK_DELETE {
-                if let Some(p) = selected().and_then(item_path) {
-                    remove_item(&p);
-                }
+                remove_items(&selected_paths());
             } else if key == 0x43 && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
-                if let Some(p) = selected().and_then(item_path) {
-                    copy_text(hwnd, &p);
-                }
+                copy_files(hwnd, &selected_paths()); // the files, and their paths as text
             }
         }
     }
@@ -577,6 +645,7 @@ pub(crate) unsafe fn build_menu(hwnd: HWND, m: &MenuState) {
     add(file, MF_SEPARATOR, 0, "");
     add(file, MF_STRING, IDC_CLEAR, "Clear history");
     add(file, MF_STRING | if restore { MF_CHECKED } else { 0 }, IDC_RESTORE, "Reopen windows on start");
+    add(file, MF_STRING | if autostart_on() { MF_CHECKED } else { 0 }, IDC_AUTOSTART, "Start with Windows");
     add(file, MF_SEPARATOR, 0, "");
     add(file, MF_STRING, IDC_QUIT_APP, "Quit GIF Overlay");
     add(view, MF_STRING, IDM_SORT_RECENT, "Sort by recently opened");
@@ -638,7 +707,7 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
     };
     let list = child(
         "SysListView32", "",
-        WS_VISIBLE | WS_TABSTOP | LVS_ICON | LVS_AUTOARRANGE | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
+        WS_VISIBLE | WS_TABSTOP | LVS_ICON | LVS_AUTOARRANGE | LVS_SHOWSELALWAYS,
         IDC_LIST,
     );
     let empty = child("STATIC", &tr(EMPTY_TEXT), 0x1 /* SS_CENTER */, 0);
@@ -671,6 +740,7 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
     apply_dash_theme();
     DragAcceptFiles(hwnd, 1);
     RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x47); // Ctrl+Alt+G; if another app owns it the Window menu item still works
+    RegisterHotKey(hwnd, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4C); // Ctrl+Alt+L: lock / unlock every window
     layout();
 }
 

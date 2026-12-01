@@ -135,6 +135,36 @@ pub(crate) unsafe fn set_clip(format: u32, bytes: &[u8]) {
     }
 }
 
+/// A CF_HDROP payload: the 20-byte DROPFILES header, then the wide paths each ended by a NUL, then one more NUL.
+pub(crate) fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
+    let mut b = 20u32.to_le_bytes().to_vec(); // pFiles: where the names start
+    b.extend_from_slice(&[0; 8]); // pt
+    b.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    b.extend_from_slice(&1u32.to_le_bytes()); // fWide: the names are UTF-16
+    for p in paths {
+        b.extend(p.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()));
+    }
+    b.extend_from_slice(&[0, 0]);
+    b
+}
+
+/// Puts the files themselves on the clipboard, so a GIF pasted into a chat app or Explorer keeps its
+/// animation, and their paths as text for everything else.
+pub(crate) fn copy_files(owner: HWND, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let text: Vec<u8> = wide(&paths.join("\r\n")).iter().flat_map(|c| c.to_le_bytes()).collect();
+    unsafe {
+        if OpenClipboard(owner) != 0 {
+            EmptyClipboard();
+            set_clip(CF_HDROP, &hdrop_bytes(paths));
+            set_clip(CF_UNICODETEXT, &text);
+            CloseClipboard();
+        }
+    }
+}
+
 pub(crate) fn copy_text(owner: HWND, s: &str) {
     let bytes: Vec<u8> = wide(s).iter().flat_map(|c| c.to_le_bytes()).collect();
     unsafe {

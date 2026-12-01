@@ -45,6 +45,26 @@ pub(crate) fn overlays() -> &'static mut Vec<*mut App> {
     OVERLAYS.get()
 }
 
+/// Time, position and window of the last left-button press, to spot a double-click ourselves (the
+/// window class has no CS_DBLCLKS, and the move loop of a drag swallows the button-up).
+static LAST_DOWN: UiCell<(u32, i32, i32, usize)> = UiCell::new((0, 0, 0, 0));
+
+pub(crate) fn is_double_click(prev: (u32, i32, i32), now: (u32, i32, i32), max_ms: u32, slop: i32) -> bool {
+    now.0.wrapping_sub(prev.0) <= max_ms && (now.1 - prev.1).abs() <= slop && (now.2 - prev.2).abs() <= slop
+}
+
+/// Double-click target: the fitted size, or 100% when the window is already at the fitted size (within 1 px).
+pub(crate) fn toggle_fit_size(cur: (i32, i32), fit: (i32, i32), natural: (i32, i32)) -> (i32, i32) {
+    let same = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1;
+    if !same(cur, fit) {
+        fit
+    } else if !same(natural, fit) {
+        natural
+    } else {
+        cur
+    }
+}
+
 pub(crate) fn dpi_px(a: &App, v: i32) -> i32 {
     unsafe { v * GetDpiForWindow(a.hwnd) as i32 / 96 }
 }
@@ -217,6 +237,20 @@ pub(crate) fn toggle_all() {
     HIDDEN.store(hide, Relaxed);
 }
 
+/// Ctrl+Alt+L anywhere: locks every window, or unlocks them all when none is unlocked.
+pub(crate) fn toggle_lock_all() {
+    let lock = overlays().iter().any(|&p| unsafe { !(*p).locked });
+    for &p in overlays().iter() {
+        let a = unsafe { &mut *p };
+        if a.locked != lock {
+            a.locked = lock;
+            apply_lock(a);
+            render(a);
+            schedule_save(a);
+        }
+    }
+}
+
 /// Opens an already decoded image in a new overlay window; `state` puts it back as it was.
 pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
     if HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
@@ -372,6 +406,20 @@ pub(crate) fn command(a: &mut App, id: usize) {
         ID_HISTORY => show_dash(),
         ID_PASTE => paste(),
         ID_COPY => copy_image(a),
+        ID_COPY_FILE => copy_files(a.hwnd, &[a.path.clone()]),
+        ID_FIT => {
+            let (w, h) = fit_size(a);
+            resize(a, w, h);
+        }
+        ID_ACTUAL => {
+            let (w, h) = natural_size(a);
+            resize(a, w.round() as i32, h.round() as i32);
+        }
+        ID_TOGGLE_SIZE => {
+            let (nw, nh) = natural_size(a);
+            let (w, h) = toggle_fit_size((a.w, a.h), fit_size(a), (nw.round() as i32, nh.round() as i32));
+            resize(a, w, h);
+        }
         ID_FOLDER => show_in_folder(&a.path),
         ID_TOPMOST => unsafe {
             let top = GetWindowLongPtrW(a.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
@@ -459,6 +507,7 @@ pub(crate) fn context_menu(hwnd: HWND) {
         add(xform, MF_STRING, ID_ROT_R, "Rotate Right");
         add(xform, MF_STRING | check(flip_h), ID_FLIP_H, "Flip Horizontal");
         add(xform, MF_STRING | check(flip_v), ID_FLIP_V, "Flip Vertical");
+        add(settings, MF_STRING, ID_FIT, "Fit to screen\t0");
         add(settings, MF_POPUP, scale as usize, "Scale");
         add(settings, MF_POPUP, opac as usize, "Opacity");
         add(settings, MF_POPUP, xform as usize, "Transform");
@@ -471,6 +520,7 @@ pub(crate) fn context_menu(hwnd: HWND) {
         add(menu, MF_STRING, ID_OPEN, "Replace this image...");
         add(menu, MF_STRING, ID_PASTE, "Paste image or link\tCtrl+V");
         add(menu, MF_STRING, ID_COPY, "Copy image\tCtrl+C");
+        add(menu, MF_STRING, ID_COPY_FILE, "Copy file");
         add(menu, MF_STRING, ID_FOLDER, "Show in folder");
         add(menu, MF_SEPARATOR, 0, "");
         add(menu, MF_POPUP, settings as usize, "Settings");
@@ -593,7 +643,17 @@ unsafe fn on_button_down(a: &mut App, hwnd: HWND, lp: LPARAM) {
         command(a, ID_LOCK);
         return;
     }
-    let zone = zone_at(a, lp as i16 as i32, (lp >> 16) as i16 as i32);
+    let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+    let zone = zone_at(a, x, y);
+    let now = (GetMessageTime() as u32, x, y, hwnd as usize);
+    let prev = mem::replace(LAST_DOWN.get(), now);
+    if zone == Zone::None && prev.3 == now.3
+        && is_double_click((prev.0, prev.1, prev.2), (now.0, now.1, now.2), GetDoubleClickTime(), GetSystemMetrics(SM_CXDOUBLECLK))
+    {
+        *LAST_DOWN.get() = (0, 0, 0, 0); // a third click starts over
+        command(a, ID_TOGGLE_SIZE);
+        return;
+    }
     if !a.locked {
         if zone != Zone::None {
             let mut pt = POINT { x: 0, y: 0 };
@@ -679,7 +739,12 @@ unsafe fn on_key_down(a: &mut App, wp: WPARAM, lp: LPARAM) {
             render(a);
             schedule_save(a);
         }
-        0x43 if first && GetAsyncKeyState(VK_CONTROL as i32) < 0 => command(a, ID_COPY), // Ctrl+C
+        0x30 | 0x60 if first => command(a, ID_FIT),    // 0: back to the fitted size
+        0x31 | 0x61 if first => command(a, ID_ACTUAL), // 1: 100%
+        // Ctrl+C copies the image, Ctrl+Shift+C the file
+        0x43 if first && GetAsyncKeyState(VK_CONTROL as i32) < 0 => {
+            command(a, if GetAsyncKeyState(VK_SHIFT as i32) < 0 { ID_COPY_FILE } else { ID_COPY })
+        }
         _ => {}
     }
 }
@@ -719,6 +784,9 @@ unsafe fn on_destroy(a: &mut App, hwnd: HWND) {
     let p = a as *mut App;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     overlays().retain(|&q| q != p);
+    if !a.path.is_empty() && !a.frames.is_empty() {
+        remember_closed(&a.path, saved_of(a)); // for "Reopen closed window"
+    }
     save_session();
     drop(Box::from_raw(p));
     // closing the last image quits, unless the dashboard was opened on purpose and is still showing

@@ -57,8 +57,8 @@ use windows_sys::Win32::{
     },
     UI::{
         Controls::{Dialogs::*, *}, HiDpi::*,
-        Input::KeyboardAndMouse::{GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_CONTROL, 
-            ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_SPACE, VK_UP,
+        Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_CONTROL, 
+            ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_SHIFT, VK_SPACE, VK_UP,
         },
         Shell::*,
         WindowsAndMessaging::*,
@@ -157,8 +157,14 @@ fn main() {
         for (p, s) in &last {
             start_load_with(p, null_mut(), Some(*s));
         }
+        let startup = std::env::args().any(|a| a == "--startup"); // started by the Run key at login
         match std::env::args().nth(1).filter(|p| fs::metadata(p).is_ok()) {
             Some(p) => open_gif(&p),
+            None if last.is_empty() && startup => {
+                // nothing to restore: wait in the taskbar instead of putting a window in front of the user
+                refresh_dash();
+                ShowWindow(dash().hwnd, SW_SHOWMINNOACTIVE);
+            }
             None if last.is_empty() => show_dash(),
             None => {} // the restored windows are the app's windows; the dashboard is one click away
         }
@@ -170,6 +176,13 @@ fn main() {
             // Ctrl+V works in every window of the app (not on key repeat),
             if msg.message == WM_KEYDOWN && msg.wParam == 0x56 && msg.lParam & (1 << 30) == 0 && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
                 paste();
+                continue;
+            }
+            // Ctrl+Shift+T: reopen the window that was closed last
+            if msg.message == WM_KEYDOWN && msg.wParam == 0x54 && msg.lParam & (1 << 30) == 0
+                && GetAsyncKeyState(VK_CONTROL as i32) < 0 && GetAsyncKeyState(VK_SHIFT as i32) < 0
+            {
+                reopen_closed();
                 continue;
             }
             // Ctrl+O: add images (like File > Add image)
@@ -269,6 +282,44 @@ mod tests {
         assert_eq!(&bmp[..2], b"BM");
         assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54); // pixels start right after the header
         assert_eq!(bmp.len(), 14 + dib.len());
+    }
+
+    /// What Explorer and chat apps read from CF_HDROP: header, wide paths each ended by NUL, final NUL.
+    #[test]
+    fn hdrop_layout() {
+        let b = hdrop_bytes(&["C:\\a.gif".to_string(), "D:\\bé.png".to_string()]);
+        assert_eq!(u32::from_le_bytes(b[0..4].try_into().unwrap()), 20); // names start right after the header
+        assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1); // wide
+        let names: Vec<u16> = b[20..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(String::from_utf16_lossy(&names), "C:\\a.gif\0D:\\bé.png\0\0");
+    }
+
+    #[test]
+    fn reopen_skips_files_that_are_gone() {
+        let s = |x| Saved { x, y: 0, w: 100, h: 100, opacity: 100, locked: false, rot: 0, flip_h: false, flip_v: false };
+        let mut stack = vec![("old.gif".to_string(), s(1)), ("gone.gif".to_string(), s(2))];
+        let got = take_closed(&mut stack, |p| p != "gone.gif").unwrap();
+        assert_eq!((got.0.as_str(), got.1.x), ("old.gif", 1)); // newest first, the missing one is dropped
+        assert!(stack.is_empty());
+        assert!(take_closed(&mut stack, |_| true).is_none());
+    }
+
+    #[test]
+    fn double_click_toggles_fit_and_actual_size() {
+        let (fit, natural) = ((800, 450), (1920, 1080));
+        assert_eq!(toggle_fit_size((800, 450), fit, natural), natural); // fitted -> 100%
+        assert_eq!(toggle_fit_size((1920, 1080), fit, natural), fit); // 100% -> fitted
+        assert_eq!(toggle_fit_size((300, 170), fit, natural), fit); // any other size -> fitted
+        assert_eq!(toggle_fit_size((200, 200), (200, 200), (200, 200)), (200, 200)); // small image: nothing to switch
+        assert!(is_double_click((1000, 10, 10), (1300, 12, 9), 500, 4));
+        assert!(!is_double_click((1000, 10, 10), (1700, 10, 10), 500, 4), "too slow");
+        assert!(!is_double_click((1000, 10, 10), (1200, 40, 10), 500, 4), "too far");
+        assert!(is_double_click((u32::MAX - 100, 0, 0), (100, 0, 0), 500, 4), "the tick counter wraps");
+    }
+
+    #[test]
+    fn run_key_command_starts_quietly() {
+        assert_eq!(run_command(Path::new(r"C:\Apps\GIF Overlay\GIF-Overlay.exe")), "\"C:\\Apps\\GIF Overlay\\GIF-Overlay.exe\" --startup");
     }
 
     /// Run with `cargo test --release -- --ignored --nocapture` to compare speed at full-screen size.

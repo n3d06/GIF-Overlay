@@ -53,6 +53,11 @@ pub(crate) fn save_session() {
 }
 
 pub(crate) unsafe fn window_state(a: &App) -> String {
+    session_line(&a.path, &saved_of(a))
+}
+
+/// What is remembered about a window right now (its place, size, opacity, lock, rotation and flips).
+pub(crate) unsafe fn saved_of(a: &App) -> Saved {
     let mut r: RECT = mem::zeroed();
     GetWindowRect(a.hwnd, &mut r);
     if IsIconic(a.hwnd) != 0 {
@@ -64,7 +69,33 @@ pub(crate) unsafe fn window_state(a: &App) -> String {
     }
     // maximized: remember the size and place the window had before
     let (x, y, w, h) = a.restore.unwrap_or((r.left, r.top, a.w, a.h));
-    let s = Saved { x, y, w, h, opacity: a.opacity, locked: a.locked, rot: a.rot, flip_h: a.flip_h, flip_v: a.flip_v };
-    session_line(&a.path, &s)
+    Saved { x, y, w, h, opacity: a.opacity, locked: a.locked, rot: a.rot, flip_h: a.flip_h, flip_v: a.flip_v }
 }
 
+/// Windows the user closed, newest last, for Window > Reopen closed window (Ctrl+Shift+T).
+pub(crate) static CLOSED: UiCell<Vec<(String, Saved)>> = UiCell::new(Vec::new());
+const CLOSED_MAX: usize = 10;
+
+pub(crate) fn remember_closed(path: &str, s: Saved) {
+    let v = CLOSED.get();
+    v.push((path.to_string(), s));
+    if v.len() > CLOSED_MAX {
+        v.remove(0);
+    }
+}
+
+/// The newest closed window whose file still exists (a pasted image may have been cleaned up meanwhile).
+pub(crate) fn take_closed(stack: &mut Vec<(String, Saved)>, exists: impl Fn(&str) -> bool) -> Option<(String, Saved)> {
+    while let Some((p, s)) = stack.pop() {
+        if exists(&p) {
+            return Some((p, s));
+        }
+    }
+    None
+}
+
+pub(crate) fn reopen_closed() {
+    if let Some((p, s)) = take_closed(CLOSED.get(), |p| fs::metadata(p).is_ok()) {
+        start_load_with(&p, null_mut(), Some(s)); // comes back where it was, with its opacity, lock and rotation
+    }
+}
