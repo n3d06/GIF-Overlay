@@ -14,8 +14,8 @@ pub(crate) fn version_parts(v: &str) -> Vec<u32> {
     v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }
 
-/// Asks GitHub for the latest release on a worker thread (only when the user picks Help > Check for
-/// updates); the tag comes back to the dashboard as WM_UPDATE.
+/// Asks GitHub for the latest release on a worker thread (Help > Check for updates, or the quiet
+/// startup check when `silent`); the tag comes back to the dashboard as WM_UPDATE.
 pub(crate) fn check_update(silent: bool) {
     if CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return; // already checking
@@ -45,7 +45,7 @@ pub(crate) fn today() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400)
 }
 
-/// Startup check, only when the user turned it on (Help menu) and at most once a day. It is quiet:
+/// Startup check, on by default (untick it in the Help menu), at most once a day. It is quiet:
 /// see `show_update_result`.
 pub(crate) fn auto_check_update() {
     if dash().upd.auto && today() > dash().upd.last_check {
