@@ -85,6 +85,26 @@ To build from source:
 | `web/` | the project page (GitHub Pages) |
 | `docs/` | demo files |
 
+## 🔏 Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Only the files built by the [CI/CD pipeline](.github/workflows/pipeline.yml) from this repository are signed: `GIF-Overlay.exe` and `GIF-Overlay-Setup-x64.exe`. Nothing built on a personal machine is signed.
+
+Team roles:
+- Committers and reviewers: [n3d06](https://github.com/n3d06)
+- Approvers: [n3d06](https://github.com/n3d06)
+
+Every release is approved by hand before it is signed.
+
+### Privacy policy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with these exceptions:
+- **Update check:** on start it asks the GitHub API (`api.github.com`) for the latest release. It is on by default and can be turned off in the **Help** menu.
+- **Pasting a link:** when you paste an image URL, the app downloads that image from the address you gave.
+
+No personal data, usage data or telemetry is collected.
+
 ## 📜 License
 Released under the MIT License. Feel free to use and customize!
 
