@@ -49,9 +49,7 @@ jobs:
         run: |
           latest=$(git describe --tags --abbrev=0 2>/dev/null || echo v1.0.0)
           IFS=. read -r major minor patch <<< "${latest#v}"
-          # the patch number stops at 9: after v1.4.9 comes v1.5.0
-          if [ "$patch" -ge 9 ]; then minor=$((minor + 1)); patch=0; else patch=$((patch + 1)); fi
-          tag="v$major.$minor.$patch"
+          tag="v$major.$minor.$((patch + 1))" # every release is a patch bump; change major / minor by hand: git tag v1.5.0
           git tag "$tag"
           git push origin "$tag"
           echo "new_tag=$tag" >> "$GITHUB_OUTPUT"
