@@ -71,6 +71,18 @@ To build from source:
    cargo run --release -- docs/demo1.gif
    ```
 
+### Versions
+
+A release picks its number from the commit messages since the last tag (run the pipeline by hand on `main`; its `bump` input can force a level):
+
+| Commit message | Bump | Example |
+|---|---|---|
+| `fix:`, `perf:`, `refactor:`, `docs:`, `ci:`, `chore:` | patch | 1.4.8 → 1.4.9 |
+| `feat:` | minor | 1.4.8 → 1.5.0 |
+| `feat!:` / `fix!:` or a `BREAKING CHANGE:` line | major | 1.4.8 → 2.0.0 |
+
+The highest level among the commits wins.
+
 ### Project layout
 
 | Path | What it holds |

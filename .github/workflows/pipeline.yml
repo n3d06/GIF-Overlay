@@ -6,6 +6,12 @@ on:
   # Run manually on main to cut a release: tag -> build -> installer -> GitHub Release
   workflow_dispatch:
     inputs:
+      bump:
+        description: 'Version bump. auto = read it from the commit messages since the last tag (feat: minor, fix: patch, "!" or BREAKING CHANGE: major)'
+        required: false
+        default: auto
+        type: choice
+        options: [auto, patch, minor, major]
       release_notes:
         description: 'Release notes in Markdown, shown above the generated changelog'
         required: false
@@ -46,10 +52,25 @@ jobs:
       - name: Bump version and push tag
         id: tagging
         shell: bash
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           latest=$(git describe --tags --abbrev=0 2>/dev/null || echo v1.0.0)
+          log=$(git log "$latest..HEAD" --format='%s%n%b')
+          if [ -z "$log" ]; then echo "Nothing new since $latest, no release."; exit 0; fi
+          if [ "$BUMP" = auto ] || [ -z "$BUMP" ]; then
+            if grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE' <<< "$log"; then BUMP=major
+            elif grep -qE '^feat(\([^)]*\))?:' <<< "$log"; then BUMP=minor
+            else BUMP=patch; fi
+          fi
           IFS=. read -r major minor patch <<< "${latest#v}"
-          tag="v$major.$minor.$((patch + 1))" # every release is a patch bump; change major / minor by hand: git tag v1.5.0
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            *) patch=$((patch + 1)) ;;
+          esac
+          tag="v$major.$minor.$patch"
+          echo "$latest -> $tag ($BUMP)"
           git tag "$tag"
           git push origin "$tag"
           echo "new_tag=$tag" >> "$GITHUB_OUTPUT"
