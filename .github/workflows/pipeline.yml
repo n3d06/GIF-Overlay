@@ -118,3 +118,26 @@ jobs:
             dist/GIF-Overlay-Portable.zip
             dist/GIF-Overlay-Setup-x64.exe
             dist/SHA256SUMS.txt
+
+      # SourceForge copies the release from GitHub by itself (webhook) but keeps the old Setup as the
+      # default download. Retry until the copy has arrived. Never fails the release: if it does not
+      # work, tick the default by hand (Files > i on the Setup > Default Download).
+      - name: Make the new Setup the default download on SourceForge
+        continue-on-error: true
+        shell: bash
+        env:
+          SF_API_KEY: ${{ secrets.SF_API_KEY }}
+          TAG: ${{ needs.create-tag.outputs.new_tag }}
+        run: |
+          if [ -z "$SF_API_KEY" ]; then echo "SF_API_KEY secret not set, skipping"; exit 0; fi
+          url="https://sourceforge.net/projects/gif-overlay/files/$TAG/GIF-Overlay-Setup-x64.exe"
+          for i in $(seq 1 30); do
+            res=$(curl -s -H "Accept: application/json" -X PUT \
+              -d "default=windows&default=mac&default=linux&default=bsd&default=solaris&default=others" \
+              --data-urlencode "api_key=$SF_API_KEY" "$url" || true)
+            if echo "$res" | grep -q '"result"' && ! echo "$res" | grep -q '"error"'; then
+              echo "default download set to $TAG"; exit 0
+            fi
+            echo "attempt $i: not ready yet"; sleep 30
+          done
+          echo "::warning::SourceForge default download not set, do it by hand"; exit 1
