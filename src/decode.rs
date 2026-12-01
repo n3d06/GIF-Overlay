@@ -4,6 +4,7 @@
 use std::{fs, ptr::null, slice};
 
 const GIF_BUDGET: usize = 512 << 20; // bytes of decoded frames kept per image
+static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub type Decoded = (usize, usize, Vec<Vec<u32>>, Vec<u32>);
 
@@ -11,6 +12,8 @@ pub type Decoded = (usize, usize, Vec<Vec<u32>>, Vec<u32>);
 /// crates; everything else, and any of those that turn out to be a still image, goes through the
 /// Windows Imaging Component (PNG, JPEG, BMP, TIFF, WebP, AVIF if the codec is installed...).
 pub fn decode(path: &str, max: usize) -> Result<Decoded, String> {
+    // one decode at a time: ten big GIFs dropped together must not need ten times the memory budget
+    let _one_at_a_time = DECODE.lock().unwrap_or_else(|e| e.into_inner());
     let mut head = [0u8; 12];
     let _ = fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head));
     let anim = if head.starts_with(b"GIF8") {
@@ -263,6 +266,42 @@ mod tests {
         assert_eq!((gw, gh, frames.len(), delays.clone()), (2, 2, 2, vec![100, 50]));
         assert_eq!(frames[0], vec![0xFFFF_0000; 4]);
         assert_eq!(frames[1], vec![0; 4]);
+        let _ = fs::remove_file(path);
+    }
+
+    /// Two-frame animated WebP built by hand around two lossless stills: red then blue, 2x2. Delay 50ms,
+    /// then 5ms which reads as 100ms.
+    #[test]
+    fn webp_animation_frames_and_delays() {
+        let le24 = |n: u32| n.to_le_bytes()[..3].to_vec();
+        let chunk = |tag: &[u8; 4], body: &[u8]| {
+            let mut c = [&tag[..], &(body.len() as u32).to_le_bytes()[..], body].concat();
+            c.resize(c.len() + body.len() % 2, 0); // chunks are padded to an even size
+            c
+        };
+        let still = |rgba: [u8; 4]| {
+            let mut out = Vec::new();
+            image_webp::WebPEncoder::new(&mut out).encode(&rgba.repeat(4), 2, 2, image_webp::ColorType::Rgba8).unwrap();
+            assert_eq!(&out[12..16], b"VP8L");
+            out[12..].to_vec() // the VP8L chunk, header included
+        };
+        let anmf = |rgba: [u8; 4], ms: u32| chunk(b"ANMF", &[le24(0), le24(0), le24(1), le24(1), le24(ms), vec![0], still(rgba)].concat());
+        let body = [
+            b"WEBP".to_vec(),
+            chunk(b"VP8X", &[vec![0x12, 0, 0, 0], le24(1), le24(1)].concat()), // animation + alpha, canvas 2x2
+            chunk(b"ANIM", &[0; 6]),
+            anmf([255, 0, 0, 255], 50),
+            anmf([0, 0, 255, 255], 5),
+        ]
+        .concat();
+        let path = std::env::temp_dir().join("gif_overlay_test.webp");
+        fs::write(&path, [b"RIFF".to_vec(), (body.len() as u32).to_le_bytes().to_vec(), body].concat()).unwrap();
+        let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
+        assert_eq!((gw, gh, frames.len(), delays), (2, 2, 2, vec![50, 100]));
+        // the crate's alpha blend may land one off (254 for 255), so compare each channel with a margin of 1
+        let near = |p: u32, want: u32| (0..4).all(|i| ((p >> (i * 8)) & 0xFF).abs_diff((want >> (i * 8)) & 0xFF) <= 1);
+        assert!(near(frames[0][0], 0xFFFF_0000), "{:08x}", frames[0][0]);
+        assert!(near(frames[1][0], 0xFF00_00FF), "{:08x}", frames[1][0]);
         let _ = fs::remove_file(path);
     }
 

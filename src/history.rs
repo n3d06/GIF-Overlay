@@ -33,7 +33,10 @@ pub(crate) fn prune_pasted(dir: &Path, keep: &[String], min_age: std::time::Dura
 
 pub(crate) fn history_save(h: &[String]) {
     write_atomic("history.txt", h.join("\n").as_bytes());
-    prune_pasted(&exe_file("pasted"), h, std::time::Duration::from_secs(60));
+    // a pasted image that is still open in a window must survive "Clear history" or the 100-item limit
+    let mut keep = h.to_vec();
+    keep.extend(overlays().iter().map(|&p| unsafe { (*p).path.clone() }));
+    prune_pasted(&exe_file("pasted"), &keep, std::time::Duration::from_secs(60));
 }
 
 pub(crate) fn history_push(path: &str) {

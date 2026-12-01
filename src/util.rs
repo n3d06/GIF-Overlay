@@ -15,8 +15,13 @@ pub(crate) fn exe_file(name: &str) -> PathBuf {
 /// Writes next to the exe via a temp file + rename, so a crash mid-write cannot leave a half file.
 pub(crate) fn write_atomic(name: &str, data: &[u8]) {
     let tmp = exe_file(&format!("{name}.tmp"));
-    if fs::write(&tmp, data).is_ok() && fs::rename(&tmp, exe_file(name)).is_err() {
+    if fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, exe_file(name))).is_err() {
         let _ = fs::remove_file(&tmp);
+        // a read-only folder (the portable zip in Program Files) would lose every setting without a word; say it once
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            show_error(&tr("Cannot save settings or history next to the app. Move the app to a folder you can write to."));
+        }
     }
 }
 
