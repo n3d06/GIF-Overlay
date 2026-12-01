@@ -41,7 +41,7 @@
 ### Installation
 
 **Download**
-1. Download `GIF-Overlay-Setup.exe` from the [Releases](https://github.com/duyxyz/GIF-Overlay/releases) section.
+1. Download `GIF-Overlay-Setup.exe` from the [Releases](https://github.com/n3d06/GIF-Overlay/releases) section.
 2. Run the installer to register the application.
 3. Right-click any image or `.gif` file -> **Open With** -> Select **GIF Overlay**.
 
@@ -109,5 +109,5 @@ No personal data, usage data or telemetry is collected.
 Released under the MIT License. Feel free to use and customize!
 
 ---
-Developed by **DuyXYZ**
+Developed by **n3d06**
 

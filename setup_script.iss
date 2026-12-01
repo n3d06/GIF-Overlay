@@ -1,7 +1,7 @@
 #define MyAppName "GIF Overlay"
 #define MyAppVersion "1.3.5"
-#define MyAppPublisher "DuyXYZ"
-#define MyAppURL "https://github.com/duyxyz/GIF-Overlay"
+#define MyAppPublisher "n3d06"
+#define MyAppURL "https://github.com/n3d06/GIF-Overlay"
 #define MyAppExeName "GIF-Overlay.exe"
 
 [Setup]
