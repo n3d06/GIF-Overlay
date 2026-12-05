@@ -1,100 +1,130 @@
-/* Light-only, matches the app: white window, system Segoe UI, flat Win10/11 buttons. */
+/* Flat colour tabs: off-white page, stacked folder cards, no borders or shadows. */
 :root {
-  --face: #ffffff;
-  --desktop: #f0f0f0;
-  --text: #000;
-  --muted: #6d6d6d;
-  --line: #d9d9d9;
+  --paper: #f8f8f8;
+  --ink: #0b0b0b;
+  --muted: #5c5c5c;
+  --blue: #cfe3fc;
+  --yellow: #ffe9ad;
+  --white: #fff;
+  --tab-h: 2.3rem;
+  --tab-w: clamp(6rem, 18.6%, 11.25rem);
   color-scheme: light;
 }
 
 * { box-sizing: border-box; }
 
-html { background: var(--desktop); }
-
 body {
-  max-inline-size: 44rem;
-  margin: 1.5rem auto;
-  background: var(--face);
-  color: var(--text);
-  font: 14px/1.5 "Segoe UI", Tahoma, sans-serif;
-  border: 1px solid #b0b0b0;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+  max-inline-size: 64.25rem;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 4vw, 2rem);
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.55 "Instrument Sans", "Segoe UI", sans-serif;
 }
 
-a { color: #0067c0; }
-h1, h2, p, ul { margin: 0; }
+a { color: inherit; text-underline-offset: .2em; }
+h1, h2, p { margin: 0; }
 
-/* title bar (light, like the app window) */
 .top {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  padding: .4rem .75rem;
-  background: #f3f3f3;
-  border-block-end: 1px solid var(--line);
-  font-size: .9rem;
+  padding-block: 1.25rem;
 }
-.top a { color: #000; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: .5rem; }
+.nav { display: flex; align-items: center; gap: 1.25rem; }
+select { padding: .25rem .4rem; background: var(--white); color: inherit; border: 0; font: inherit; font-size: .9rem; }
+.top a { text-decoration: none; }
 .top a:hover { text-decoration: underline; }
 
-main, footer { margin: .75rem; }
+h1, h2 {
+  font-weight: 500;
+  letter-spacing: -.035em;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+h1 { font-size: clamp(2.25rem, 1.2rem + 4.4vw, 4rem); }
+h2 { font-size: clamp(2rem, 1.3rem + 2.8vw, 3rem); margin-block-end: 2rem; }
 
 .intro {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 1.25rem;
-  padding: 1rem;
+  gap: 2rem;
+  padding-block: clamp(2rem, 6vw, 4.5rem);
 }
-.intro > div { flex: 1 1 18rem; }
+.intro > div { flex: 1 1 20rem; }
 .intro img { max-inline-size: 100%; block-size: auto; }
+.lead { max-inline-size: 30rem; margin-block: 1rem 1.75rem; text-wrap: pretty; }
 
-h1 {
-  font-size: clamp(1.4rem, 1.1rem + 1.6vw, 1.9rem);
-  font-weight: 600;
-  line-height: 1.2;
-  text-wrap: balance;
-}
-.intro p { margin-block-start: .6rem; text-wrap: pretty; }
-.intro .actions { margin-block-start: 1.25rem; }
-
-/* standard Win10/11 push button */
 .button {
   display: inline-block;
-  padding: .3rem 1.4rem;
-  background: #e1e1e1;
-  color: #000;
+  padding: .7rem 1.6rem;
+  background: var(--ink);
+  color: var(--white);
+  font-weight: 600;
   text-decoration: none;
-  border: 1px solid #adadad;
 }
-.button:hover { background: #e5f1fb; border-color: #0078d7; }
-.button:active { background: #cce4f7; border-color: #005499; }
+.button:hover { background: #333; }
 
-.small { color: var(--muted); font-size: .85rem; }
+.small { margin-block-start: .75rem; color: var(--muted); font-size: .875rem; }
 
-section + section {
-  margin-block-start: 1rem;
-  padding: 1rem;
-  border-block-start: 1px solid var(--line);
+/* Each card's tab sits over the bottom strip of the card above it. */
+.card { position: relative; pointer-events: none; }
+.card + .card { margin-block-start: calc(-1 * var(--tab-h)); }
+.blue { --c: var(--blue); }
+.yellow { --c: var(--yellow); }
+.white { --c: var(--white); }
+
+summary { display: block; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+
+.tab, .q, .card p { background: var(--c); pointer-events: auto; }
+.tab, .q { display: block; cursor: pointer; }
+
+.tab {
+  inline-size: var(--tab-w);
+  block-size: var(--tab-h);
+  /* six cards: the first tab is flush left, the last flush right */
+  margin-inline-start: calc((100% - var(--tab-w)) * var(--i) / 5);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: var(--tab-h);
+  text-align: center;
 }
-h2 { font-size: 1rem; font-weight: 600; margin-block-end: .5rem; }
-ul { padding-inline-start: 1.25rem; }
-li + li { margin-block-start: .25rem; }
-section > .small { margin-block-start: 1rem; }
+
+.q {
+  padding: 1.1rem 1.6rem calc(var(--tab-h) + 1.4rem);
+  font-size: clamp(1.15rem, 1rem + .7vw, 1.5rem);
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.3;
+}
+[open] .q { padding-block-end: .9rem; }
+[open] .q, summary:hover .q {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: .25em;
+}
+
+.card p { padding: 0 1.6rem calc(var(--tab-h) + 1.5rem); }
+/* keep the line length readable while the colour runs the full width */
+.card p { padding-inline-end: max(1.6rem, 100% - 36rem); }
 
 footer {
   display: flex;
   flex-wrap: wrap;
-  gap: .25rem 1.25rem;
-  margin-block-start: 1rem;
-  padding: .5rem .25rem 0;
-  border-block-start: 1px solid var(--line);
-  font-size: .85rem;
+  gap: .5rem 1.5rem;
+  padding-block: 3rem 2rem;
+  font-size: .9rem;
 }
 
-:focus-visible { outline: 1px dotted #000; outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+summary:focus-visible { outline: 0; }
+summary:focus-visible .q { outline: 2px solid var(--ink); outline-offset: -6px; }
 
-@media (max-width: 46rem) {
-  body { margin: 0; border: 0; box-shadow: none; }
-}
+/* Instrument Sans has no Vietnamese or CJK glyphs; avoid mixing two fonts in one word. */
+:root:lang(vi) body { font-family: "Segoe UI", sans-serif; }
+:root:lang(zh) body { font-family: "Microsoft YaHei", sans-serif; }
+:root:lang(ja) body { font-family: "Yu Gothic UI", "Meiryo", sans-serif; }
+:root:lang(ko) body { font-family: "Malgun Gothic", sans-serif; word-break: keep-all; }
+:root:is(:lang(zh), :lang(ja), :lang(ko)) :is(h1, h2, .q) { letter-spacing: 0; line-height: 1.3; }

@@ -7,49 +7,85 @@
   <title>GIF Overlay — pin GIFs and images on top of your screen</title>
   <meta name="description" content="A tiny, free Windows app that pins GIFs and images above your other windows. Borderless, translucent and resizable.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="style.css">
+  <script src="i18n.js" defer></script>
   <script src="main.js" defer></script>
 </head>
 
 <body>
   <header class="top">
-    <strong>GIF Overlay</strong>
-    <a href="https://github.com/n3d06/GIF-Overlay">GitHub</a>
+    <strong class="brand"><img src="favicon.svg" width="24" height="24" alt="">GIF Overlay</strong>
+    <div class="nav">
+    <select id="lang" aria-label="Language">
+      <option value="en">English</option>
+      <option value="vi">Tiếng Việt</option>
+      <option value="zh-CN">简体中文</option>
+      <option value="ja">日本語</option>
+      <option value="ko">한국어</option>
+      <option value="es">Español</option>
+      <option value="fr">Français</option>
+    </select>
+    <a class="brand" href="https://github.com/n3d06/GIF-Overlay">
+      <svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+      GitHub
+    </a>
+    </div>
   </header>
 
   <main>
     <section class="intro">
       <div>
-        <h1>Pin GIFs and images on top of your screen.</h1>
-        <p>A tiny, free Windows app. Borderless, translucent and resizable &mdash; about 300&nbsp;KB.</p>
-
-        <p class="actions">
-          <a class="button" id="download" href="https://github.com/n3d06/GIF-Overlay/releases/latest">Download for Windows</a>
-        </p>
+        <h1 data-i18n="h1">Pinned on top of your screen</h1>
+        <p class="lead" data-i18n="lead">GIF Overlay is a tiny, free Windows app that keeps GIFs and images above your other windows.</p>
+        <a class="button" id="download" href="https://github.com/n3d06/GIF-Overlay/releases/latest" data-i18n="download">Download for Windows</a>
         <p class="small" id="release">Windows 10 / 11 &middot; MIT licensed</p>
       </div>
-      <img src="Cat%20Vibing%20Sticker.gif" width="236" height="180" alt="A cat in a banana costume dancing">
+      <img id="icon" src="app-icon.png" width="224" height="224" alt="GIF Overlay app icon">
     </section>
 
-    <section>
-      <h2>What it does</h2>
-      <ul>
-        <li>Keeps an image above every other window.</li>
-        <li>Transparent GIFs and PNGs blend in; fade the whole window from 10% to 100%.</li>
-        <li>Drag the corner to scale, or an edge to stretch one side.</li>
-        <li>Open as many images as you like, each in its own window.</li>
-        <li>GIF, PNG, JPG, BMP, TIFF and WebP.</li>
-        <li>A small history dashboard remembers what you opened.</li>
-      </ul>
-      <p class="small">The exe isn&rsquo;t code-signed yet, so Windows SmartScreen may show a warning. The source is public and each release is built by GitHub Actions.</p>
+    <section class="stack" aria-labelledby="questions">
+      <h2 id="questions" data-i18n="ask">Asked about the app</h2>
+
+      <details class="card blue" style="--i: 0">
+        <summary><span class="tab" data-i18n="t1">Pinning</span><span class="q" data-i18n="q1">Does it stay above other windows?</span></summary>
+        <p data-i18n="a1">Yes. The window has no border, so only the picture shows. Lock it and clicks pass through; Ctrl+click unlocks it. Ctrl+Alt+G hides or shows every image from any app.</p>
+      </details>
+
+      <details class="card yellow" style="--i: 1" open>
+        <summary><span class="tab" data-i18n="t2">Opacity</span><span class="q" data-i18n="q2">Can I see through it?</span></summary>
+        <p data-i18n="a2">Transparent GIFs and PNGs blend into whatever is behind them. You can also fade the whole window with Shift and the mouse wheel, or the up and down arrow keys.</p>
+      </details>
+
+      <details class="card white" style="--i: 2">
+        <summary><span class="tab" data-i18n="t3">Size</span><span class="q" data-i18n="q3">How do I resize an image?</span></summary>
+        <p data-i18n="a3">Drag the corner to scale it, or the right or bottom edge to stretch one side. Ctrl and the mouse wheel scales too. Press 0 to fit the screen, or 1 for 100%.</p>
+      </details>
+
+      <details class="card blue" style="--i: 3">
+        <summary><span class="tab" data-i18n="t4">Windows</span><span class="q" data-i18n="q4">Can I open more than one?</span></summary>
+        <p data-i18n="a4">Open as many as you like, each in its own window with its own size, opacity and lock. The images that were open when you quit come back at the next start.</p>
+      </details>
+
+      <details class="card yellow" style="--i: 4">
+        <summary><span class="tab" data-i18n="t5">Formats</span><span class="q" data-i18n="q5">Which files does it open?</span></summary>
+        <p data-i18n="a5">GIF, PNG, JPG, BMP, TIFF, WebP, APNG and AVIF. GIF, animated WebP and APNG play; AVIF opens as a still image and needs the Windows AV1 codec.</p>
+      </details>
+
+      <details class="card white" style="--i: 5">
+        <summary><span class="tab" data-i18n="t6">Safety</span><span class="q" data-i18n="q6">Why does Windows warn me?</span></summary>
+        <p data-i18n="a6">The exe isn&rsquo;t code-signed, so SmartScreen may show a warning. The source is public and each release is built by GitHub Actions.</p>
+      </details>
     </section>
   </main>
 
   <footer>
-    <a href="https://github.com/n3d06/GIF-Overlay">Source</a>
-    <a href="https://github.com/n3d06/GIF-Overlay/releases">Releases</a>
-    <a href="https://github.com/n3d06/GIF-Overlay/issues">Issues</a>
-    <a href="https://github.com/n3d06/GIF-Overlay/blob/main/LICENSE">MIT License</a>
+    <a href="https://github.com/n3d06/GIF-Overlay" data-i18n="source">Source</a>
+    <a href="https://github.com/n3d06/GIF-Overlay/releases" data-i18n="releases">Releases</a>
+    <a href="https://github.com/n3d06/GIF-Overlay/issues" data-i18n="issues">Issues</a>
+    <a href="https://github.com/n3d06/GIF-Overlay/blob/main/LICENSE" data-i18n="license">MIT License</a>
   </footer>
 </body>
 </html>
