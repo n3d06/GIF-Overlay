@@ -36,17 +36,23 @@ pub(crate) fn open_dialog(owner: HWND, multi: bool) -> Vec<String> {
     }
 }
 
-/// Files of a WM_DROPFILES message (at most 10, so a careless drop cannot spawn hundreds of decodes).
+/// Files of a WM_DROPFILES message, which the receiver must free.
 pub(crate) unsafe fn dropped_files(wp: WPARAM) -> Vec<String> {
     let hdrop = wp as HDROP;
-    let count = DragQueryFileW(hdrop, u32::MAX, null_mut(), 0).min(10);
-    let out = (0..count).filter_map(|i| drop_path(hdrop, i)).collect();
+    let out = drop_paths(hdrop);
     DragFinish(hdrop);
     out
 }
 
+/// The first 10 files of a drop / clipboard file list, so a careless drop or paste cannot spawn hundreds
+/// of decodes. Does not free the list: one taken from the clipboard still belongs to the clipboard.
+pub(crate) unsafe fn drop_paths(hdrop: HDROP) -> Vec<String> {
+    let count = DragQueryFileW(hdrop, u32::MAX, null_mut(), 0).min(10);
+    (0..count).filter_map(|i| drop_path(hdrop, i)).collect()
+}
+
 /// File `i` of a drop / clipboard file list, however long its path is.
-pub(crate) unsafe fn drop_path(hdrop: HDROP, i: u32) -> Option<String> {
+unsafe fn drop_path(hdrop: HDROP, i: u32) -> Option<String> {
     let n = DragQueryFileW(hdrop, i, null_mut(), 0) as usize;
     let mut buf = vec![0u16; n + 1];
     let n = DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32) as usize;

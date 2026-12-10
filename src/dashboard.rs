@@ -494,7 +494,7 @@ unsafe fn show_how_to(hwnd: HWND) {
         "OPEN AN IMAGE",
         "\u{2022} Use File > Add image, drop a file here, or double-click a thumbnail.",
         "\u{2022} Ctrl+V pastes a screenshot, a copied file, or an image link (http / https).",
-        "\u{2022} Right-click a thumbnail: Open, Show in folder, Copy path (Ctrl+C), Remove (Delete).",
+        "\u{2022} Right-click a thumbnail: Open, Show in folder, Copy file (Ctrl+C), Copy path, Remove (Delete).",
         "\u{2022} Ctrl+click or Shift+click selects several thumbnails (Ctrl+A selects all). Enter opens them, Delete removes them, Ctrl+C copies the files.",
         "\u{2022} Right-click an empty spot for Add image and Paste.",
         "",

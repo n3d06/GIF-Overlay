@@ -19,7 +19,7 @@ pub(crate) fn pasted_file(name: &str) -> Option<PathBuf> {
 }
 
 pub(crate) enum Clip {
-    File(String),
+    Files(Vec<String>),
     Url(String),
     Image(Vec<u8>, &'static str), // file bytes + extension
 }
@@ -49,7 +49,7 @@ pub(crate) fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     Some(bmp)
 }
 
-/// What the clipboard holds, best first: a copied file, a PNG (keeps transparency), a bitmap, or text
+/// What the clipboard holds, best first: copied files, a PNG (keeps transparency), a bitmap, or text
 /// that is an http(s) link / an existing file path.
 pub(crate) unsafe fn read_clipboard() -> Option<Clip> {
     if OpenClipboard(null_mut()) == 0 {
@@ -57,8 +57,9 @@ pub(crate) unsafe fn read_clipboard() -> Option<Clip> {
     }
     let r = (|| {
         if IsClipboardFormatAvailable(CF_HDROP) != 0 {
-            if let Some(p) = drop_path(GetClipboardData(CF_HDROP) as HDROP, 0) {
-                return Some(Clip::File(p));
+            let files = drop_paths(GetClipboardData(CF_HDROP) as HDROP);
+            if !files.is_empty() {
+                return Some(Clip::Files(files));
             }
         }
         let png = RegisterClipboardFormatW(wide("PNG").as_ptr());
@@ -75,7 +76,7 @@ pub(crate) unsafe fn read_clipboard() -> Option<Clip> {
             if (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace) {
                 return Some(Clip::Url(t));
             }
-            return Path::new(&t).is_file().then_some(Clip::File(t));
+            return Path::new(&t).is_file().then(|| Clip::Files(vec![t]));
         }
         None
     })();
@@ -83,10 +84,10 @@ pub(crate) unsafe fn read_clipboard() -> Option<Clip> {
     r
 }
 
-/// Ctrl+V / menu: opens whatever image the clipboard offers in a new window.
+/// Ctrl+V / menu: opens whatever image the clipboard offers in a new window (copied files: one each).
 pub(crate) fn paste() {
     match unsafe { read_clipboard() } {
-        Some(Clip::File(p)) => open_gif(&p),
+        Some(Clip::Files(ps)) => open_all(&ps),
         Some(Clip::Url(u)) => fetch(u),
         Some(Clip::Image(bytes, ext)) => match pasted_file(&format!("paste.{ext}")).filter(|p| fs::write(p, &bytes).is_ok()) {
             Some(p) => open_gif(&p.to_string_lossy()),

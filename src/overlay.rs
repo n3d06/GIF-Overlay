@@ -410,7 +410,7 @@ pub(crate) fn command(a: &mut App, id: usize) {
         ID_HISTORY => show_dash(),
         ID_PASTE => paste(),
         ID_COPY => copy_image(a),
-        ID_COPY_FILE => copy_files(a.hwnd, &[a.path.clone()]),
+        ID_COPY_FILE => copy_files(a.hwnd, slice::from_ref(&a.path)),
         ID_FIT => {
             let (w, h) = fit_size(a);
             resize(a, w, h);
@@ -438,10 +438,12 @@ pub(crate) fn command(a: &mut App, id: usize) {
         ID_FLIP_H => {
             a.flip_h = !a.flip_h;
             render(a);
+            schedule_save(a);
         }
         ID_FLIP_V => {
             a.flip_v = !a.flip_v;
             render(a);
+            schedule_save(a);
         }
         ID_RESET => {
             a.rot = 0;
@@ -726,10 +728,8 @@ unsafe fn on_button_up(a: &mut App, hwnd: HWND, lp: LPARAM) {
 unsafe fn on_key_down(a: &mut App, wp: WPARAM, lp: LPARAM) {
     let first = lp & (1 << 30) == 0; // ignore auto-repeat for the one-shot keys
     match wp as u16 {
-        VK_ESCAPE if first => {
-            command(a, ID_EXIT); // destroys the window: `a` is gone after this
-            return;
-        }
+        // Escape destroys the window: `a` is gone after it, so nothing may follow this match
+        VK_ESCAPE if first => command(a, ID_EXIT),
         VK_SPACE if first && a.frames.len() > 1 => command(a, ID_PAUSE),
         0x25 | 0x27 => step_frame(a, wp == 0x27), // Left / Right: previous / next frame
         0xBD | 0xBB | 0x6D | 0x6B if a.frames.len() > 1 => {
