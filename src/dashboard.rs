@@ -47,7 +47,7 @@ pub(crate) fn dash() -> &'static mut Dash {
 
 pub(crate) fn refresh_dash() {
     let d = dash();
-    let keep_selected = selected_paths(); // a thumbnail finishing must not wipe a Ctrl+click selection
+    let keep_selected = selected_paths(); // an image opening or closing must not wipe a Ctrl+click selection
     let mut history = history_read().unwrap_or_default();
     // forget entries whose file is gone; an unplugged drive keeps its entries (they are only hidden)
     let before = history.len();
@@ -69,9 +69,6 @@ pub(crate) fn refresh_dash() {
             }
         })
         .collect();
-    if !missing.is_empty() {
-        spawn_thumbs(missing);
-    }
     match d.sort {
         SORT_NAME => d.items.sort_by_key(|t| t.name.to_lowercase()),
         SORT_NAME_DESC => d.items.sort_by_key(|t| std::cmp::Reverse(t.name.to_lowercase())),
@@ -79,21 +76,20 @@ pub(crate) fn refresh_dash() {
         SORT_SIZE_ASC => d.items.sort_by_key(|t| t.size),
         _ => {} // SORT_RECENT keeps the history order, which is newest first
     }
-    let open: Vec<String> = overlays().iter().map(|&p| unsafe { (*p).path.clone() }).collect();
-    let is_open = |t: &Thumb| open.iter().any(|p| p.eq_ignore_ascii_case(&t.path));
+    if !missing.is_empty() {
+        // built in the order they are shown, so the top of the list fills in first
+        spawn_thumbs(d.items.iter().filter(|t| missing.contains(&t.path)).map(|t| t.path.clone()).collect());
+    }
+    // item i of the list shows image i of its image list, both in the order of d.items (on_thumb relies on it)
     unsafe {
         // emptying the list puts it back at the top: note how far down it was, to go back there after
-        // (otherwise every thumbnail that finishes would throw the view back to the top)
+        // (otherwise opening or closing an image would throw the view back to the top)
         let mut top = POINT { x: 0, y: 0 };
         SendMessageW(d.list, LVM_GETORIGIN, 0, &mut top as *mut POINT as isize);
         SendMessageW(d.list, LVM_DELETEALLITEMS, 0, 0);
         let himl = ImageList_Create(d.tw as i32, d.th as i32, ILC_COLOR32, d.items.len() as i32, 4);
         for t in &d.items {
-            let mut px = t.px.clone(); // the badge is drawn on a copy so the cached thumbnail stays clean
-            if is_open(t) {
-                draw_open_badge(&mut px, d.tw, d.scale);
-            }
-            let bmp = CreateBitmap(d.tw as i32, d.th as i32, 1, 32, px.as_ptr() as *const c_void);
+            let bmp = thumb_bitmap(d, t);
             ImageList_Add(himl, bmp, null_mut());
             DeleteObject(bmp);
         }
@@ -102,7 +98,7 @@ pub(crate) fn refresh_dash() {
             ImageList_Destroy(prev as HIMAGELIST);
         }
         for (i, t) in d.items.iter().enumerate() {
-            let label = if is_open(t) { trf("{} (open)", &[&t.name]) } else { t.name.clone() };
+            let label = if is_open(&t.path) { trf("{} (open)", &[&t.name]) } else { t.name.clone() };
             let mut name = wide(&label);
             let mut it: LVITEMW = mem::zeroed();
             it.mask = LVIF_TEXT | LVIF_IMAGE;
@@ -123,6 +119,20 @@ pub(crate) fn refresh_dash() {
         ShowWindow(d.empty, if d.items.is_empty() { SW_SHOW } else { SW_HIDE });
         EnableMenuItem(GetMenu(d.hwnd), IDC_CLEAR as u32, MF_BYCOMMAND | if !d.items.is_empty() { MF_ENABLED } else { MF_GRAYED });
     }
+}
+
+/// The picture of a history item in the list: its thumbnail, with the green dot while it is open.
+unsafe fn thumb_bitmap(d: &Dash, t: &Thumb) -> HBITMAP {
+    let mut px = t.px.clone(); // the dot is drawn on a copy so the cached thumbnail stays clean
+    if is_open(&t.path) {
+        draw_open_badge(&mut px, d.tw, d.scale);
+    }
+    CreateBitmap(d.tw as i32, d.th as i32, 1, 32, px.as_ptr() as *const c_void)
+}
+
+/// Is this file shown in an image window right now?
+fn is_open(path: &str) -> bool {
+    overlays().iter().any(|&p| unsafe { (*p).path.eq_ignore_ascii_case(path) })
 }
 
 pub(crate) fn show_dash() {
@@ -635,12 +645,20 @@ unsafe fn on_list_notify(hwnd: HWND, lp: LPARAM) {
 
 unsafe fn on_thumb(lp: LPARAM) {
     let (path, thumb) = *Box::from_raw(lp as *mut (String, Option<Thumb>));
-    if let Some(item) = dash().items.iter_mut().find(|t| t.path == path) {
-        match thumb {
-            Some(t) => *item = t,
-            None => item.ready = true, // undecodable: keep the blank, do not retry
+    let d = dash();
+    let Some(i) = d.items.iter().position(|t| t.path == path) else { return }; // removed meanwhile
+    match thumb {
+        // only this item's picture changes: rebuilding the whole list for every thumbnail kept the
+        // window busy for most of the loading (4.3 s of 4.4 s for 100 photos)
+        Some(t) => {
+            d.items[i] = t;
+            let bmp = thumb_bitmap(d, &d.items[i]);
+            let himl = SendMessageW(d.list, LVM_GETIMAGELIST, LVSIL_NORMAL as usize, 0) as HIMAGELIST;
+            ImageList_Replace(himl, i as i32, bmp, null_mut());
+            DeleteObject(bmp);
+            SendMessageW(d.list, LVM_REDRAWITEMS, i, i as isize);
         }
-        refresh_dash();
+        None => d.items[i].ready = true, // undecodable: keep the blank, do not retry
     }
 }
 
