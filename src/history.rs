@@ -19,6 +19,14 @@ pub(crate) fn history_read() -> Option<Vec<String>> {
     )
 }
 
+/// The file of a history entry is gone for good: not found, while its drive (or network share) is
+/// there. A missing drive reports "not found" too, so a file on an unplugged USB stick or an offline
+/// share must not count, or its entry would be lost.
+pub(crate) fn file_is_gone(path: &str) -> bool {
+    let missing = matches!(fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    missing && Path::new(path).ancestors().last().is_some_and(|root| fs::metadata(root).is_ok())
+}
+
 /// Pasted / downloaded images only live while they are in the history. Files younger than `min_age`
 /// are spared: one that was just saved is still loading and is not in the history yet.
 pub(crate) fn prune_pasted(dir: &Path, keep: &[String], min_age: std::time::Duration) {

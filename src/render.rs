@@ -121,8 +121,9 @@ pub(crate) fn render(a: &App) {
             }
             // resize handles, shown while hovering: edge bars + a striped corner triangle,
             // the one under the cursor is highlighted
-            if a.hover && !a.locked && a.restore.is_none() { // no resizing while maximized
-                let (g, t) = (grip(a) as usize, (edge(a) / 2).max(3) as usize);
+            let (g, t) = (grip(a) as usize, (edge(a) / 2).max(3) as usize);
+            // a window only a few pixels thick (a long, thin image) has no room for them
+            if a.hover && !a.locked && a.restore.is_none() && 2 * t < w.min(h) { // no resizing while maximized
                 let color = |z: Zone, normal: u32| if a.hot == z { 0xB000_5394 } else { normal };
                 for y in 0..h - g {
                     for x in w - t..w {
@@ -143,7 +144,7 @@ pub(crate) fn render(a: &App) {
                     for dx in 0..g - dy {
                         let d = dx + dy;
                         dst[(h - 1 - dy) * w + (w - 1 - dx)] =
-                            if d < g - 3 && matches!(d % 6, 2 | 3) { 0xC0C0_C0C0 } else { color(Zone::Corner, 0x7000_0000) };
+                            if d + 3 < g && matches!(d % 6, 2 | 3) { 0xC0C0_C0C0 } else { color(Zone::Corner, 0x7000_0000) };
                     }
                 }
             }
@@ -152,7 +153,7 @@ pub(crate) fn render(a: &App) {
             }
             // top-right buttons (hidden when locked): minimize | maximize | close, each a dark square
             // with a white icon; the one under the cursor is highlighted (red for close)
-            if a.hover && !a.locked {
+            if a.hover && !a.locked && btn(a) > 0 {
                 let b = btn(a) as usize;
                 let m = b / 4;
                 let bg = |z: Zone, hot: u32| if a.hot == z { hot } else { 0x7000_0000 };

@@ -30,7 +30,7 @@ pub(crate) const ID_SCALE: usize = 100; // + index into SCALES
 pub(crate) const ID_OPACITY: usize = 200; // + index into OPACITIES
 pub(crate) const ID_SPEED: usize = 300; // + index into SPEEDS
 
-// ---- dashboard: menu bar and controls (1001..=1025) ----
+// ---- dashboard: menu bar and controls (1001..=1026) ----
 pub(crate) const IDC_ADD: usize = 1001;
 pub(crate) const IDC_LIST: usize = 1002; // the list view
 pub(crate) const IDC_DEFAULT: usize = 1003;
@@ -50,6 +50,7 @@ pub(crate) const IDC_WIN_CLOSE: usize = 1022;
 pub(crate) const IDC_WIN_TOGGLE: usize = 1023;
 pub(crate) const IDC_WIN_REOPEN: usize = 1024;
 pub(crate) const IDC_WIN_LOCK: usize = 1025;
+pub(crate) const IDC_WIN_HOTKEYS: usize = 1026; // Window > Global shortcuts (on / off)
 
 // ---- dashboard: sort and language items of the View menu ----
 pub(crate) const IDM_SORT_RECENT: usize = 1101;

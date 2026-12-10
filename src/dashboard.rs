@@ -30,6 +30,7 @@ pub(crate) struct Dash {
     pub(crate) restore: bool, // reopen the last session's windows at start (File menu)
     pub(crate) lang: Option<usize>, // chosen language (index into lang::CODES); None follows the system
     pub(crate) upd: UpdatePrefs,
+    pub(crate) hotkeys: bool, // Ctrl+Alt+G / Ctrl+Alt+L from any app (Window menu); on unless turned off
     pub(crate) empty: HWND,
     pub(crate) scale: f32, // DPI / 96
     pub(crate) tw: usize,  // thumbnail size in pixels
@@ -48,9 +49,9 @@ pub(crate) fn refresh_dash() {
     let d = dash();
     let keep_selected = selected_paths(); // a thumbnail finishing must not wipe a Ctrl+click selection
     let mut history = history_read().unwrap_or_default();
-    // forget entries whose file is gone; only a definite "not found" counts, so an unplugged drive keeps its entries
+    // forget entries whose file is gone; an unplugged drive keeps its entries (they are only hidden)
     let before = history.len();
-    history.retain(|p| !matches!(fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound));
+    history.retain(|p| !file_is_gone(p));
     if history.len() != before {
         history_save(&history);
     }
@@ -81,6 +82,10 @@ pub(crate) fn refresh_dash() {
     let open: Vec<String> = overlays().iter().map(|&p| unsafe { (*p).path.clone() }).collect();
     let is_open = |t: &Thumb| open.iter().any(|p| p.eq_ignore_ascii_case(&t.path));
     unsafe {
+        // emptying the list puts it back at the top: note how far down it was, to go back there after
+        // (otherwise every thumbnail that finishes would throw the view back to the top)
+        let mut top = POINT { x: 0, y: 0 };
+        SendMessageW(d.list, LVM_GETORIGIN, 0, &mut top as *mut POINT as isize);
         SendMessageW(d.list, LVM_DELETEALLITEMS, 0, 0);
         let himl = ImageList_Create(d.tw as i32, d.th as i32, ILC_COLOR32, d.items.len() as i32, 4);
         for t in &d.items {
@@ -112,6 +117,9 @@ pub(crate) fn refresh_dash() {
                 SendMessageW(d.list, LVM_SETITEMSTATE, i, &st as *const _ as isize);
             }
         }
+        let mut now = POINT { x: 0, y: 0 };
+        SendMessageW(d.list, LVM_GETORIGIN, 0, &mut now as *mut POINT as isize);
+        SendMessageW(d.list, LVM_SCROLL, 0, (top.y - now.y) as isize); // stops at the end if the list got shorter
         ShowWindow(d.empty, if d.items.is_empty() { SW_SHOW } else { SW_HIDE });
         EnableMenuItem(GetMenu(d.hwnd), IDC_CLEAR as u32, MF_BYCOMMAND | if !d.items.is_empty() { MF_ENABLED } else { MF_GRAYED });
     }
@@ -361,6 +369,10 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             toggle_lock_all();
             0
         }
+        WM_COMMAND if wp & 0xFFFF == IDC_WIN_HOTKEYS => {
+            toggle_hotkeys();
+            0
+        }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_REOPEN => {
             reopen_closed();
             0
@@ -498,7 +510,7 @@ unsafe fn show_how_to(hwnd: HWND) {
 }
 
 unsafe fn clear_history(hwnd: HWND) {
-    let q = wide("Clear the history list?\nThe image files themselves are not deleted.");
+    let q = wide(&tr("Clear the history list?\nThe image files themselves are not deleted."));
     if MessageBoxW(hwnd, q.as_ptr(), wide(&tr("Clear history")).as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         history_save(&[]);
         refresh_dash();
@@ -511,6 +523,10 @@ unsafe fn set_sort(hwnd: HWND, wp: WPARAM) {
     CheckMenuRadioItem(GetSubMenu(GetMenu(hwnd), 1), IDM_SORT_RECENT as u32, IDM_SORT_LAST as u32, id as u32, MF_BYCOMMAND);
     write_settings(saved_opacity()); // remember the choice
     refresh_dash();
+    // a new order starts at the top (every other refresh keeps the scroll position)
+    let mut o = POINT { x: 0, y: 0 };
+    SendMessageW(dash().list, LVM_GETORIGIN, 0, &mut o as *mut POINT as isize);
+    SendMessageW(dash().list, LVM_SCROLL, 0, -o.y as isize);
 }
 
 unsafe fn toggle_auto_update(hwnd: HWND) {
@@ -551,13 +567,48 @@ unsafe fn fill_window_menu(wp: WPARAM) {
     }
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     let on = if names.is_empty() { MF_GRAYED } else { 0 };
-    AppendMenuW(m, MF_STRING | on, IDC_WIN_TOGGLE, wide(&tr("Hide / show all windows	Ctrl+Alt+G")).as_ptr());
-    AppendMenuW(m, MF_STRING | on, IDC_WIN_LOCK, wide(&tr("Lock / unlock all windows\tCtrl+Alt+L")).as_ptr());
+    // the two shortcuts are only shown while they work (Global shortcuts, at the end)
+    let keys = |s: String| if dash().hotkeys { s } else { s.split('\t').next().unwrap_or_default().to_string() };
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_TOGGLE, wide(&keys(tr("Hide / show all windows	Ctrl+Alt+G"))).as_ptr());
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_LOCK, wide(&keys(tr("Lock / unlock all windows\tCtrl+Alt+L"))).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_MIN, wide(&tr("Minimize all")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_RESTORE, wide(&tr("Restore all")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_CLOSE, wide(&tr("Close all windows")).as_ptr());
     let reopen = if CLOSED.get().is_empty() { MF_GRAYED } else { 0 };
     AppendMenuW(m, MF_STRING | reopen, IDC_WIN_REOPEN, wide(&tr("Reopen closed window\tCtrl+Shift+T")).as_ptr());
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
+    let global = if dash().hotkeys { MF_CHECKED } else { 0 };
+    AppendMenuW(m, MF_STRING | global, IDC_WIN_HOTKEYS, wide(&tr("Global shortcuts (Ctrl+Alt+G, Ctrl+Alt+L)")).as_ptr());
+}
+
+/// Ctrl+Alt+G and Ctrl+Alt+L work from any app, and while they are registered no other app gets
+/// them (Photoshop's clipping mask, Reformat Code in JetBrains IDEs...). So they are held only while
+/// an image window is open, and not at all once the user turns them off in the Window menu.
+pub(crate) fn sync_hotkeys() {
+    static HELD: UiCell<bool> = UiCell::new(false);
+    let want = dash().hotkeys && !overlays().is_empty();
+    if *HELD.get() == want {
+        return;
+    }
+    let hwnd = dash().hwnd;
+    unsafe {
+        if want {
+            // if another app owns one of them, the Window menu items still work
+            RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x47); // Ctrl+Alt+G: hide / show every window
+            RegisterHotKey(hwnd, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4C); // Ctrl+Alt+L: lock / unlock every window
+        } else {
+            UnregisterHotKey(hwnd, 1);
+            UnregisterHotKey(hwnd, 2);
+        }
+    }
+    *HELD.get() = want;
+}
+
+/// Window > Global shortcuts: remember the choice, then take or free the keys.
+fn toggle_hotkeys() {
+    dash().hotkeys = !dash().hotkeys;
+    write_settings(saved_opacity());
+    sync_hotkeys();
 }
 
 unsafe fn on_list_notify(hwnd: HWND, lp: LPARAM) {
@@ -732,15 +783,15 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
         last_check: json_val(&settings, "LastUpdateCheck").and_then(|v| v.parse().ok()).unwrap_or(0),
         notified: json_val(&settings, "UpdateNotified").map(|v| v.trim_matches('"').to_string()).unwrap_or_default(),
     };
+    let hotkeys = json_val(&settings, "GlobalHotkeys").is_none_or(|v| v != "false"); // on unless turned off
     build_menu(hwnd, &MenuState { sort, restore, lang: pref, auto_update: upd.auto, theme: theme::pref() });
 
     let (tw, th) = (s(144.0) as usize, s(112.0) as usize);
     SendMessageW(list, LVM_SETICONSPACING, 0, ((th as isize + s(60.0) as isize) << 16) | (tw as isize + s(28.0) as isize));
-    *dash() = Dash { hwnd, list, sort, restore, lang: pref, upd, empty, scale, tw, th, items: Vec::new(), loading: Vec::new() };
+    *dash() = Dash { hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw, th, items: Vec::new(), loading: Vec::new() };
     apply_dash_theme();
     DragAcceptFiles(hwnd, 1);
-    RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x47); // Ctrl+Alt+G; if another app owns it the Window menu item still works
-    RegisterHotKey(hwnd, 2, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4C); // Ctrl+Alt+L: lock / unlock every window
+    // Ctrl+Alt+G / Ctrl+Alt+L are registered when the first image window opens (sync_hotkeys)
     layout();
 }
 

@@ -56,6 +56,20 @@ Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif"; ValueType: string; ValueName: ""; ValueData: "GIF Image"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
+; Written by the app itself (File > Start with Windows, Help > Set as default viewer): never created
+; here, only removed with the app, so Windows is not left starting or listing a deleted exe.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "GIF Overlay"; Flags: dontcreatekey uninsdeletevalue
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: none; ValueName: "GIF Overlay"; Flags: dontcreatekey uninsdeletevalue
+Root: HKCU; Subkey: "Software\GIFOverlay"; Flags: dontcreatekey uninsdeletekey
+
+[UninstallDelete]
+; What the app writes next to itself while it runs. Processed last, so {app} is empty by the final line.
+Type: files; Name: "{app}\settings.json"
+Type: files; Name: "{app}\history.txt"
+Type: files; Name: "{app}\session.txt"
+Type: files; Name: "{app}\*.tmp"
+Type: filesandordirs; Name: "{app}\pasted"
+Type: dirifempty; Name: "{app}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent

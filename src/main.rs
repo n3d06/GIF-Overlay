@@ -57,7 +57,7 @@ use windows_sys::Win32::{
     },
     UI::{
         Controls::{Dialogs::*, *}, HiDpi::*,
-        Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_CONTROL, 
+        Input::KeyboardAndMouse::{GetAsyncKeyState, GetDoubleClickTime, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_CONTROL,
             ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_SHIFT, VK_SPACE, VK_UP,
         },
         Shell::*,
@@ -136,6 +136,7 @@ fn main() {
             restore: true,
             lang: None,
             upd: UpdatePrefs { auto: true, last_check: 0, notified: String::new() },
+            hotkeys: true,
             empty: null_mut(),
             scale: 1.0,
             tw: 0,
@@ -320,6 +321,39 @@ mod tests {
     #[test]
     fn run_key_command_starts_quietly() {
         assert_eq!(run_command(Path::new(r"C:\Apps\GIF Overlay\GIF-Overlay.exe")), "\"C:\\Apps\\GIF Overlay\\GIF-Overlay.exe\" --startup");
+    }
+
+    /// A long, thin image (800 x 2) crashed the app as soon as the mouse went over it: the resize
+    /// handles and the buttons were drawn without checking that they fit. Every size must draw.
+    #[test]
+    fn hover_drawing_fits_any_window_size() {
+        // a hidden window, so the handles get their real size from its DPI (null if that fails: DPI 0)
+        let hwnd = unsafe {
+            CreateWindowExW(0, wide("STATIC").as_ptr(), null(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), GetModuleHandleW(null()), null())
+        };
+        let sizes = (1..=40).flat_map(|w| (1..=40).map(move |h| (w, h))).chain([(800, 1), (800, 2), (2, 800), (640, 360)]);
+        for (w, h) in sizes {
+            for (locked, maximized) in [(false, false), (true, false), (false, true)] {
+                let a = App {
+                    hwnd, frames: vec![vec![0xFF00_0000; w * h]; 2], delays: vec![100; 2], gw: w, gh: h, cur: 0, paused: false,
+                    rot: 0, flip_h: false, flip_v: false, w: w as i32, h: h as i32, opacity: 100, locked, hover: true,
+                    hot: Zone::Close, drag: None, path: String::new(), restore: maximized.then_some((0, 0, 100, 100)), speed: SPEED_NORMAL,
+                };
+                render(&a); // a panic here takes the whole app down
+            }
+        }
+        unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// A file deleted from a drive that is there leaves the history; a file on a drive that is not
+    /// there (an unplugged USB stick) keeps its entry until the drive is back.
+    #[test]
+    fn history_keeps_files_on_an_unplugged_drive() {
+        assert!(file_is_gone(&std::env::temp_dir().join("gif_overlay_no_such_file.gif").to_string_lossy()));
+        assert!(!file_is_gone(&std::env::current_exe().unwrap().to_string_lossy()));
+        if let Some(drive) = ('F'..='Z').find(|c| fs::metadata(format!("{c}:\\")).is_err()) {
+            assert!(!file_is_gone(&format!("{drive}:\\photos\\cat.gif")), "drive {drive}: is not plugged in");
+        }
     }
 
     /// Run with `cargo test --release -- --ignored --nocapture` to compare speed at full-screen size.

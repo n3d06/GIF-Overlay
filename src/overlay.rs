@@ -69,11 +69,14 @@ pub(crate) fn dpi_px(a: &App, v: i32) -> i32 {
     unsafe { v * GetDpiForWindow(a.hwnd) as i32 / 96 }
 }
 
-/// Side of the corner grip triangle in pixels (never more than half the image).
+/// Side of each top-right button in pixels (the three fit across the image). 0 when the window is
+/// too thin to draw them (an image a few pixels high): it then has no buttons, only its menu and keys.
 pub(crate) fn btn(a: &App) -> i32 {
-    grip(a).min(a.w / 3)
+    let b = grip(a).min(a.w / 3);
+    if b < 4 { 0 } else { b }
 }
 
+/// Side of the corner grip triangle in pixels (never more than half the image).
 pub(crate) fn grip(a: &App) -> i32 {
     dpi_px(a, 22).min(a.w.min(a.h) / 2)
 }
@@ -173,7 +176,7 @@ pub(crate) fn fit_size(a: &App) -> (i32, i32) {
         w *= r;
         h *= r;
     }
-    (w.round() as i32, h.round() as i32)
+    (w.round().max(1.0) as i32, h.round().max(1.0) as i32) // a very long, thin image still gets 1 px
 }
 
 pub(crate) fn resize(a: &mut App, w: i32, h: i32) {
@@ -290,6 +293,7 @@ pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, a as isize);
         let offset = overlays().len() as i32 % 8 * 32;
         overlays().push(a);
+        sync_hotkeys(); // the first window takes Ctrl+Alt+G / L
         DragAcceptFiles(hwnd, 1);
         apply(&mut *a, path, d);
         let mut placed = false;
@@ -784,6 +788,7 @@ unsafe fn on_destroy(a: &mut App, hwnd: HWND) {
     let p = a as *mut App;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     overlays().retain(|&q| q != p);
+    sync_hotkeys(); // the last window gives Ctrl+Alt+G / L back to the other apps
     if !a.path.is_empty() && !a.frames.is_empty() {
         remember_closed(&a.path, saved_of(a)); // for "Reopen closed window"
     }
