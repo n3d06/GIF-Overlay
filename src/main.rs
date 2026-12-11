@@ -197,7 +197,7 @@ fn main() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        remember_dash_place(); // quit from a menu while the dashboard was showing
+        remember_dash_place();
     }
 }
 

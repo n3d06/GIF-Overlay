@@ -37,11 +37,10 @@ pub(crate) struct Dash {
     pub(crate) th: usize,
     pub(crate) items: Vec<Thumb>,
     pub(crate) loading: Vec<String>, // files being decoded on worker threads
-    pub(crate) place: Option<DashPlace>, // where the dashboard was when it was last closed (settings.json)
-    pub(crate) start_max: bool, // the first show maximizes it (it was maximized when closed, or a shortcut asks for it)
+    pub(crate) place: Option<DashPlace>,
+    pub(crate) start_max: bool,
 }
 
-/// The dashboard's normal (not maximized) rectangle in workspace coordinates, and whether it was maximized.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct DashPlace {
     pub(crate) rect: [i32; 4], // left, top, right, bottom
@@ -49,7 +48,6 @@ pub(crate) struct DashPlace {
 }
 
 impl DashPlace {
-    /// "left,top,right,bottom,max" as kept in settings.json.
     pub(crate) fn to_setting(self) -> String {
         let [l, t, r, b] = self.rect;
         format!("{l},{t},{r},{b},{}", self.max as u8)
@@ -167,7 +165,7 @@ pub(crate) fn show_dash() {
         } else {
             ShowWindow(d.hwnd, SW_SHOW);
             if IsIconic(d.hwnd) != 0 {
-                ShowWindow(d.hwnd, SW_RESTORE); // back to normal or maximized, whichever it was before
+                ShowWindow(d.hwnd, SW_RESTORE);
             }
         }
         SetForegroundWindow(d.hwnd);
@@ -175,7 +173,6 @@ pub(crate) fn show_dash() {
     }
 }
 
-/// In the taskbar without taking focus; a click on it brings back the saved size (maximized if it was).
 pub(crate) fn show_dash_minimized() {
     refresh_dash();
     unsafe {
@@ -517,7 +514,7 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             1
         }
         WM_ENDSESSION if wp != 0 => {
-            remember_dash_place(); // signing out or shutting down: the process ends without WM_CLOSE
+            remember_dash_place(); // no WM_CLOSE on sign-out
             0
         }
         WM_CLOSE => {
@@ -821,7 +818,6 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
         CW_USEDEFAULT, CW_USEDEFAULT, s(960.0), s(560.0),
         null_mut(), null_mut(), hinst, null(),
     );
-    // back where it was last time, before it is ever shown (Windows moves it onto a screen if that one is gone)
     let place = json_val(&settings, "DashWindow").and_then(|v| DashPlace::parse(&v));
     if let Some(p) = place {
         let mut wp: WINDOWPLACEMENT = mem::zeroed();
@@ -830,7 +826,6 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
         wp.rcNormalPosition = RECT { left: p.rect[0], top: p.rect[1], right: p.rect[2], bottom: p.rect[3] };
         SetWindowPlacement(hwnd, &wp);
     }
-    // a shortcut's "Run" choice wins over what was saved
     let start_max = match startup_show_cmd() {
         Some(c) if c == SW_SHOWMAXIMIZED as u16 => true,
         Some(c) if c == SW_SHOWNORMAL as u16 || c == SW_SHOWDEFAULT as u16 => place.is_some_and(|p| p.max),
@@ -880,7 +875,6 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
 }
 
 
-/// How the shortcut or the program that started the app asks it to show (STARTUPINFO), if it says.
 unsafe fn startup_show_cmd() -> Option<u16> {
     let mut si: STARTUPINFOW = mem::zeroed();
     si.cb = mem::size_of::<STARTUPINFOW>() as u32;
@@ -888,13 +882,11 @@ unsafe fn startup_show_cmd() -> Option<u16> {
     (si.dwFlags & STARTF_USESHOWWINDOW != 0).then_some(si.wShowWindow)
 }
 
-/// A shortcut set to "Run: Minimized" started the app.
 pub(crate) fn starts_minimized() -> bool {
     let min = [SW_SHOWMINIMIZED, SW_MINIMIZE, SW_SHOWMINNOACTIVE];
     unsafe { startup_show_cmd() }.is_some_and(|c| min.iter().any(|&m| m as u16 == c))
 }
 
-/// Remembers where the dashboard is (settings.json) while it is on screen; a hidden one keeps what was saved.
 pub(crate) unsafe fn remember_dash_place() {
     let d = dash();
     if d.hwnd.is_null() || IsWindowVisible(d.hwnd) == 0 {
@@ -906,7 +898,6 @@ pub(crate) unsafe fn remember_dash_place() {
         return;
     }
     let r = wp.rcNormalPosition;
-    // minimized counts as what it goes back to: maximized only if it was maximized before
     let max = wp.showCmd == SW_SHOWMAXIMIZED as u32 || (wp.showCmd == SW_SHOWMINIMIZED as u32 && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
     let place = Some(DashPlace { rect: [r.left, r.top, r.right, r.bottom], max });
     if place != d.place {
