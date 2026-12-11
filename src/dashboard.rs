@@ -37,6 +37,29 @@ pub(crate) struct Dash {
     pub(crate) th: usize,
     pub(crate) items: Vec<Thumb>,
     pub(crate) loading: Vec<String>, // files being decoded on worker threads
+    pub(crate) place: Option<DashPlace>, // where the dashboard was when it was last closed (settings.json)
+    pub(crate) start_max: bool, // the first show maximizes it (it was maximized when closed, or a shortcut asks for it)
+}
+
+/// The dashboard's normal (not maximized) rectangle in workspace coordinates, and whether it was maximized.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct DashPlace {
+    pub(crate) rect: [i32; 4], // left, top, right, bottom
+    pub(crate) max: bool,
+}
+
+impl DashPlace {
+    /// "left,top,right,bottom,max" as kept in settings.json.
+    pub(crate) fn to_setting(self) -> String {
+        let [l, t, r, b] = self.rect;
+        format!("{l},{t},{r},{b},{}", self.max as u8)
+    }
+
+    pub(crate) fn parse(s: &str) -> Option<DashPlace> {
+        let v: Vec<i32> = s.trim_matches('"').split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+        let &[l, t, r, b, m] = v.as_slice() else { return None };
+        (r - l >= 100 && b - t >= 100 && (0..=1).contains(&m)).then_some(DashPlace { rect: [l, t, r, b], max: m == 1 })
+    }
 }
 
 pub(crate) static DASH: UiCell<Option<Dash>> = UiCell::new(None);
@@ -139,10 +162,32 @@ pub(crate) fn show_dash() {
     refresh_dash();
     unsafe {
         let d = dash();
-        ShowWindow(d.hwnd, SW_SHOW);
-        ShowWindow(d.hwnd, SW_RESTORE);
+        if mem::take(&mut d.start_max) {
+            ShowWindow(d.hwnd, SW_SHOWMAXIMIZED);
+        } else {
+            ShowWindow(d.hwnd, SW_SHOW);
+            if IsIconic(d.hwnd) != 0 {
+                ShowWindow(d.hwnd, SW_RESTORE); // back to normal or maximized, whichever it was before
+            }
+        }
         SetForegroundWindow(d.hwnd);
         SetFocus(d.list);
+    }
+}
+
+/// In the taskbar without taking focus; a click on it brings back the saved size (maximized if it was).
+pub(crate) fn show_dash_minimized() {
+    refresh_dash();
+    unsafe {
+        let d = dash();
+        let mut wp: WINDOWPLACEMENT = mem::zeroed();
+        wp.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
+        GetWindowPlacement(d.hwnd, &mut wp);
+        wp.showCmd = SW_SHOWMINNOACTIVE as u32;
+        if mem::take(&mut d.start_max) {
+            wp.flags |= WPF_RESTORETOMAXIMIZED;
+        }
+        SetWindowPlacement(d.hwnd, &wp);
     }
 }
 
@@ -471,7 +516,12 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             on_copydata(lp);
             1
         }
+        WM_ENDSESSION if wp != 0 => {
+            remember_dash_place(); // signing out or shutting down: the process ends without WM_CLOSE
+            0
+        }
         WM_CLOSE => {
+            remember_dash_place();
             // With overlays on screen the dashboard just hides; otherwise closing it quits.
             if !overlays().is_empty() {
                 ShowWindow(hwnd, SW_HIDE);
@@ -771,6 +821,22 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
         CW_USEDEFAULT, CW_USEDEFAULT, s(960.0), s(560.0),
         null_mut(), null_mut(), hinst, null(),
     );
+    // back where it was last time, before it is ever shown (Windows moves it onto a screen if that one is gone)
+    let place = json_val(&settings, "DashWindow").and_then(|v| DashPlace::parse(&v));
+    if let Some(p) = place {
+        let mut wp: WINDOWPLACEMENT = mem::zeroed();
+        wp.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
+        wp.showCmd = SW_HIDE as u32;
+        wp.rcNormalPosition = RECT { left: p.rect[0], top: p.rect[1], right: p.rect[2], bottom: p.rect[3] };
+        SetWindowPlacement(hwnd, &wp);
+    }
+    // a shortcut's "Run" choice wins over what was saved
+    let start_max = match startup_show_cmd() {
+        Some(c) if c == SW_SHOWMAXIMIZED as u16 => true,
+        Some(c) if c == SW_SHOWNORMAL as u16 || c == SW_SHOWDEFAULT as u16 => place.is_some_and(|p| p.max),
+        Some(_) => false,
+        None => place.is_some_and(|p| p.max),
+    };
     let child = |class: &str, text: &str, style: u32, id: usize| {
         CreateWindowExW(0, wide(class).as_ptr(), wide(text).as_ptr(), WS_CHILD | style, 0, 0, 0, 0, hwnd, id as HMENU, hinst, null())
     };
@@ -806,13 +872,48 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
 
     let (tw, th) = (s(144.0) as usize, s(112.0) as usize);
     SendMessageW(list, LVM_SETICONSPACING, 0, ((th as isize + s(60.0) as isize) << 16) | (tw as isize + s(28.0) as isize));
-    *dash() = Dash { hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw, th, items: Vec::new(), loading: Vec::new() };
+    *dash() = Dash { hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw, th, items: Vec::new(), loading: Vec::new(), place, start_max };
     apply_dash_theme();
     DragAcceptFiles(hwnd, 1);
     // Ctrl+Alt+G / Ctrl+Alt+L are registered when the first image window opens (sync_hotkeys)
     layout();
 }
 
+
+/// How the shortcut or the program that started the app asks it to show (STARTUPINFO), if it says.
+unsafe fn startup_show_cmd() -> Option<u16> {
+    let mut si: STARTUPINFOW = mem::zeroed();
+    si.cb = mem::size_of::<STARTUPINFOW>() as u32;
+    GetStartupInfoW(&mut si);
+    (si.dwFlags & STARTF_USESHOWWINDOW != 0).then_some(si.wShowWindow)
+}
+
+/// A shortcut set to "Run: Minimized" started the app.
+pub(crate) fn starts_minimized() -> bool {
+    let min = [SW_SHOWMINIMIZED, SW_MINIMIZE, SW_SHOWMINNOACTIVE];
+    unsafe { startup_show_cmd() }.is_some_and(|c| min.iter().any(|&m| m as u16 == c))
+}
+
+/// Remembers where the dashboard is (settings.json) while it is on screen; a hidden one keeps what was saved.
+pub(crate) unsafe fn remember_dash_place() {
+    let d = dash();
+    if d.hwnd.is_null() || IsWindowVisible(d.hwnd) == 0 {
+        return;
+    }
+    let mut wp: WINDOWPLACEMENT = mem::zeroed();
+    wp.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
+    if GetWindowPlacement(d.hwnd, &mut wp) == 0 {
+        return;
+    }
+    let r = wp.rcNormalPosition;
+    // minimized counts as what it goes back to: maximized only if it was maximized before
+    let max = wp.showCmd == SW_SHOWMAXIMIZED as u32 || (wp.showCmd == SW_SHOWMINIMIZED as u32 && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
+    let place = Some(DashPlace { rect: [r.left, r.top, r.right, r.bottom], max });
+    if place != d.place {
+        d.place = place;
+        write_settings(saved_opacity());
+    }
+}
 
 /// Colors and themed parts of the dashboard window for the current theme (not the thumbnails).
 unsafe fn apply_dash_theme() {
@@ -855,4 +956,20 @@ unsafe fn is_color_change(lp: LPARAM) -> bool {
     let p = lp as *const u16;
     let s: Vec<u16> = (0..32).map(|i| *p.add(i)).take_while(|&c| c != 0).collect();
     String::from_utf16_lossy(&s) == "ImmersiveColorSet"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dash_place_round_trips_and_rejects_junk() {
+        for p in [DashPlace { rect: [-1800, 40, -600, 700], max: false }, DashPlace { rect: [10, 20, 970, 580], max: true }] {
+            assert_eq!(DashPlace::parse(&p.to_setting()), Some(p));
+        }
+        assert_eq!(DashPlace::parse("\"10,20,970,580,0\"").map(|p| p.rect), Some([10, 20, 970, 580]));
+        for bad in ["", "1,2,3", "10,20,970,580,2", "0,0,50,50,0", "a,b,c,d,0", "10,20,970,580,0,1"] {
+            assert_eq!(DashPlace::parse(bad), None, "{bad}");
+        }
+    }
 }

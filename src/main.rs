@@ -53,7 +53,7 @@ use windows_sys::Win32::{
         LibraryLoader::GetModuleHandleW,
         Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
         Registry::*,
-        Threading::CreateMutexW,
+        Threading::{CreateMutexW, GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW},
     },
     UI::{
         Controls::{Dialogs::*, *}, HiDpi::*,
@@ -143,6 +143,8 @@ fn main() {
             th: 0,
             items: Vec::new(),
             loading: Vec::new(),
+            place: None,
+            start_max: false,
         });
 
         let hinst = GetModuleHandleW(null());
@@ -161,10 +163,9 @@ fn main() {
         let startup = std::env::args().any(|a| a == "--startup"); // started by the Run key at login
         match std::env::args().nth(1).filter(|p| fs::metadata(p).is_ok()) {
             Some(p) => open_gif(&p),
-            None if last.is_empty() && startup => {
+            None if last.is_empty() && (startup || starts_minimized()) => {
                 // nothing to restore: wait in the taskbar instead of putting a window in front of the user
-                refresh_dash();
-                ShowWindow(dash().hwnd, SW_SHOWMINNOACTIVE);
+                show_dash_minimized();
             }
             None if last.is_empty() => show_dash(),
             None => {} // the restored windows are the app's windows; the dashboard is one click away
@@ -196,6 +197,7 @@ fn main() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        remember_dash_place(); // quit from a menu while the dashboard was showing
     }
 }
 

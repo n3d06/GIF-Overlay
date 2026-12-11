@@ -65,10 +65,12 @@ pub(crate) fn write_settings(opacity: u32) {
   \"LastUpdateCheck\": {},
   \"UpdateNotified\": \"{}\",
   \"Theme\": \"{}\",
-  \"GlobalHotkeys\": {}
+  \"GlobalHotkeys\": {},
+  \"DashWindow\": \"{}\"
 }}",
         opacity as f64 / 100.0, dash().sort, dash().restore, json_escape(dash().lang.map_or("auto", |i| lang::CODES[i])),
-        dash().upd.auto, dash().upd.last_check, json_escape(&dash().upd.notified), theme::name(theme::pref()), dash().hotkeys
+        dash().upd.auto, dash().upd.last_check, json_escape(&dash().upd.notified), theme::name(theme::pref()), dash().hotkeys,
+        dash().place.map_or(String::new(), |p| p.to_setting())
     );
     write_atomic("settings.json", json.as_bytes());
 }
