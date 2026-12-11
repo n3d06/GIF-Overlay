@@ -614,6 +614,10 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             show_update_result(hwnd, *Box::from_raw(lp as *mut Result<String, String>), wp != 0);
             0
         }
+        WM_UPDATE_READY => {
+            finish_update(hwnd, *Box::from_raw(lp as *mut Result<PathBuf, String>));
+            0
+        }
         // the Window menu (3rd of the bar) lists the open images each time it opens
         WM_INITMENUPOPUP if lp & 0xFFFF == 2 && (lp >> 16) & 0xFFFF == 0 => {
             fill_window_menu(wp);

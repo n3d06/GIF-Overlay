@@ -92,10 +92,19 @@ unsafe fn register(name: &[u16], proc: WNDPROC, hinst: HINSTANCE) {
 /// Single instance: the first process owns a named mutex. A later launch sends its file
 /// (if any) to the running dashboard window, which opens it or comes to the front, and exits.
 unsafe fn forward_to_running_instance() -> bool {
-    // the handle is deliberately never closed: it lives as long as this process
-    CreateMutexW(null(), 0, wide("Local\\GifOverlaySingleInstance").as_ptr());
-    if GetLastError() != ERROR_ALREADY_EXISTS {
-        return false;
+    // started by an update: the old process is still quitting, so wait for it instead of handing over
+    let updated = std::env::args().any(|a| a == "--updated");
+    for _ in 0..100 {
+        // the handle is deliberately never closed: it lives as long as this process
+        let h = CreateMutexW(null(), 0, wide("Local\\GifOverlaySingleInstance").as_ptr());
+        if GetLastError() != ERROR_ALREADY_EXISTS {
+            return false;
+        }
+        if !updated {
+            break;
+        }
+        CloseHandle(h);
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let class = wide("GifOverlayDash");
     let mut target = null_mut();
@@ -126,6 +135,7 @@ fn main() {
     if unsafe { forward_to_running_instance() } {
         return;
     }
+    clean_old_exe();
     unsafe {
         // WIC (static image decoding) needs COM on this thread
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
@@ -209,6 +219,9 @@ fn main() {
             DispatchMessageW(&msg);
         }
         remember_dash_place();
+        if let Some(exe) = RELAUNCH.get().take() {
+            let _ = std::process::Command::new(exe).arg("--updated").spawn();
+        }
     }
 }
 
@@ -268,6 +281,15 @@ mod tests {
         assert!(version_parts("v1.5.0-beta.2") > version_parts("1.5.0-beta.1"));
         assert!(version_parts("v1.5.0-beta.1") > version_parts("1.4.9"));
         assert!(version_parts("v1.10.0-beta.1") > version_parts("1.9.9"));
+    }
+
+    #[test]
+    fn update_checksums() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let sums = "AAA111  GIF-Overlay-Portable.zip\r\nbbb222  GIF-Overlay-Setup-x64.exe\r\nccc333  GIF-Overlay.exe\r\n";
+        assert_eq!(listed_hash(sums, "GIF-Overlay.exe").as_deref(), Some("ccc333"));
+        assert_eq!(listed_hash(sums, "GIF-Overlay-Portable.zip").as_deref(), Some("aaa111"));
+        assert_eq!(listed_hash(sums, "missing.exe"), None);
     }
 
     /// The cleanup may only delete files that are not in the history AND are old enough.

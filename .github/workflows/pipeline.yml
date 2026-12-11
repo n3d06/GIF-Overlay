@@ -144,6 +144,7 @@ jobs:
           files: |
             dist/GIF-Overlay-Portable.zip
             dist/GIF-Overlay-Setup-x64.exe
+            dist/GIF-Overlay/GIF-Overlay.exe
             dist/SHA256SUMS.txt
 
       # SourceForge copies the release from GitHub by itself (webhook) but keeps the old Setup as the
