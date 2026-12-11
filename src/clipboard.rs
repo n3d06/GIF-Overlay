@@ -143,7 +143,7 @@ pub(crate) fn hdrop_bytes(paths: &[String]) -> Vec<u8> {
     b.extend_from_slice(&0u32.to_le_bytes()); // fNC
     b.extend_from_slice(&1u32.to_le_bytes()); // fWide: the names are UTF-16
     for p in paths {
-        b.extend(p.encode_utf16().chain([0]).flat_map(|c| c.to_le_bytes()));
+        b.extend(p.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
     }
     b.extend_from_slice(&[0, 0]);
     b

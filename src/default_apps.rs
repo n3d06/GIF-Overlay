@@ -8,7 +8,7 @@ pub(crate) fn reg_set(subkey: &str, name: Option<&str>, value: &str) {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             sub.as_ptr(),
-            name.as_ref().map_or(null(), |n| n.as_ptr()),
+            name.as_ref().map_or(null(), Vec::as_ptr),
             REG_SZ,
             v.as_ptr() as *const c_void,
             (v.len() * 2) as u32,

@@ -13,7 +13,7 @@ pub type Decoded = (usize, usize, Vec<Vec<u32>>, Vec<u32>);
 /// Windows Imaging Component (PNG, JPEG, BMP, TIFF, WebP, AVIF if the codec is installed...).
 pub fn decode(path: &str, max: usize) -> Result<Decoded, String> {
     // one decode at a time: ten big GIFs dropped together must not need ten times the memory budget
-    let _one_at_a_time = DECODE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one_at_a_time = DECODE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     decode_anim(path, max).or_else(|_| decode_wic(path, None).map(|(d, _)| d))
 }
 
@@ -374,7 +374,7 @@ mod tests {
             enc.write_frame(&f2).unwrap();
         }
         let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
-        assert_eq!((gw, gh, frames.len(), delays.clone()), (2, 2, 2, vec![100, 50]));
+        assert_eq!((gw, gh, frames.len(), delays), (2, 2, 2, vec![100, 50]));
         assert_eq!(anim_info(path.to_str().unwrap()), (2, 150));
         assert_eq!(frames[0], vec![0xFFFF_0000; 4]);
         assert_eq!(frames[1], vec![0; 4]);

@@ -194,7 +194,7 @@ pub(crate) fn spawn_thumbs(paths: Vec<String>) {
     let d = dash();
     let (hwnd, tw, th) = (d.hwnd as usize, d.tw, d.th);
     let gen = THUMB_GEN.load(Ordering::Relaxed);
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let workers = cores.clamp(1, 4).min(paths.len());
     // taken in list order, so the top fills in first
     let queue = std::sync::Arc::new((paths, AtomicUsize::new(0)));
@@ -285,7 +285,7 @@ mod tests {
         let t = Thumb { path: path.into(), name: "x".into(), size: 5, ready: true, px: (0..12).collect(), dims: (40, 30), anim: (7, 700) };
         save_cached(&t, 4, 3);
         let c = cached_thumb(path, 4, 3).unwrap();
-        assert_eq!((c.px, c.dims, c.anim, c.ready), (t.px.clone(), (40, 30), (7, 700), true));
+        assert_eq!((c.px, c.dims, c.anim, c.ready), (t.px, (40, 30), (7, 700), true));
         assert!(cached_thumb(path, 8, 6).is_none(), "another size");
         let entry = cache_file(path, 4, 3).unwrap();
         fs::write(&img, b"changed!").unwrap();
