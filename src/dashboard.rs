@@ -636,7 +636,7 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }
         WM_COMMAND if (IDC_WIN_BASE..IDC_WIN_BASE + WIN_MAX).contains(&(wp & 0xFFFF)) => {
             if let Some(&p) = overlays().get((wp & 0xFFFF) - IDC_WIN_BASE) {
-                show_overlay(&mut *p);
+                show_overlay(UiRef::from_ptr(p));
             }
             0
         }
@@ -670,13 +670,13 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_MIN => {
             for p in overlays().to_vec() {
-                minimize(&mut *p);
+                minimize(UiRef::from_ptr(p));
             }
             0
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_RESTORE => {
             for p in overlays().to_vec() {
-                show_overlay(&mut *p);
+                show_overlay(UiRef::from_ptr(p));
             }
             0
         }

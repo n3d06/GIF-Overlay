@@ -63,7 +63,7 @@ pub(crate) fn upscale_into(
     }
 }
 
-pub(crate) fn render(a: &App) {
+pub(crate) fn render(a: AppRef) {
     let (w, h) = (a.w as usize, a.h as usize);
     unsafe {
         let screen = GetDC(null_mut());
@@ -93,7 +93,7 @@ pub(crate) fn render(a: &App) {
                 }
             };
             let (gwf, ghf) = (a.gw as f32, a.gh as f32);
-            let (nw, nh) = natural_size(a);
+            let (nw, nh) = natural_size(&a);
             let scale = (w as f64 / nw).min(h as f64 / nh);
             // shrinking: average the covered source area (bilinear alone gives jagged edges)
             let shrink = scale < 1.0;
@@ -121,7 +121,7 @@ pub(crate) fn render(a: &App) {
             }
             // resize handles, shown while hovering: edge bars + a striped corner triangle,
             // the one under the cursor is highlighted
-            let (g, t) = (grip(a) as usize, (edge(a) / 2).max(3) as usize);
+            let (g, t) = (grip(&a) as usize, (edge(&a) / 2).max(3) as usize);
             // a window only a few pixels thick (a long, thin image) has no room for them
             if a.hover && !a.locked && a.restore.is_none() && 2 * t < w.min(h) { // no resizing while maximized
                 let color = |z: Zone, normal: u32| if a.hot == z { 0xB000_5394 } else { normal };
@@ -149,12 +149,12 @@ pub(crate) fn render(a: &App) {
                 }
             }
             if a.hover && a.frames.len() > 1 {
-                draw_progress(a, dst);
+                draw_progress(&a, dst);
             }
             // top-right buttons (hidden when locked): minimize | maximize | close, each a dark square
             // with a white icon; the one under the cursor is highlighted (red for close)
-            if a.hover && !a.locked && btn(a) > 0 {
-                let b = btn(a) as usize;
+            if a.hover && !a.locked && btn(&a) > 0 {
+                let b = btn(&a) as usize;
                 let m = b / 4;
                 let bg = |z: Zone, hot: u32| if a.hot == z { hot } else { 0x7000_0000 };
                 let mut rect = |x0: usize, y0: usize, x1: usize, y1: usize, c: u32| {

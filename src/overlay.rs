@@ -109,7 +109,7 @@ pub(crate) fn zone_at(a: &App, x: i32, y: i32) -> Zone {
 }
 
 /// Steps one frame (wraps around) and pauses, so the frames can be inspected one by one.
-pub(crate) fn step_frame(a: &mut App, forward: bool) {
+pub(crate) fn step_frame(mut a: AppRef, forward: bool) {
     let n = a.frames.len();
     if n < 2 {
         return;
@@ -120,11 +120,11 @@ pub(crate) fn step_frame(a: &mut App, forward: bool) {
     render(a);
 }
 
-pub(crate) fn schedule_save(a: &App) {
+pub(crate) fn schedule_save(a: AppRef) {
     unsafe { SetTimer(a.hwnd, T_SAVE, 500, None) }; // re-arming resets the debounce
 }
 
-pub(crate) fn schedule_frame(a: &App) {
+pub(crate) fn schedule_frame(a: AppRef) {
     unsafe {
         if a.frames.len() > 1 && !a.paused {
             let ms = (a.delays[a.cur] as f32 / SPEEDS[a.speed]).round().max(10.0) as u32;
@@ -179,7 +179,7 @@ pub(crate) fn fit_size(a: &App) -> (i32, i32) {
     (w.round().max(1.0) as i32, h.round().max(1.0) as i32) // a very long, thin image still gets 1 px
 }
 
-pub(crate) fn resize(a: &mut App, w: i32, h: i32) {
+pub(crate) fn resize(mut a: AppRef, w: i32, h: i32) {
     // upper bound: a huge window makes the DIB allocation fail and the render crawl
     let m = screen_rect(a.hwnd);
     let (sw, sh) = (m.right - m.left, m.bottom - m.top);
@@ -193,7 +193,7 @@ pub(crate) fn resize(a: &mut App, w: i32, h: i32) {
 }
 
 /// Centers the window on the screen, shifted by `offset` px so extra windows cascade.
-pub(crate) fn center(a: &App, offset: i32) {
+pub(crate) fn center(a: AppRef, offset: i32) {
     unsafe {
         let m = screen_rect(a.hwnd);
         let x = m.left + (m.right - m.left - a.w) / 2 + offset;
@@ -209,7 +209,7 @@ pub(crate) fn show_error(e: &str) {
 }
 
 /// Puts a decoded image into the window and fits it to the screen.
-pub(crate) fn apply(a: &mut App, path: &str, (gw, gh, frames, delays): Decoded) {
+pub(crate) fn apply(mut a: AppRef, path: &str, (gw, gh, frames, delays): Decoded) {
     a.gw = gw;
     a.gh = gh;
     a.frames = frames;
@@ -222,7 +222,7 @@ pub(crate) fn apply(a: &mut App, path: &str, (gw, gh, frames, delays): Decoded) 
     a.speed = SPEED_NORMAL;
     a.path = path.to_string();
     a.restore = None;
-    (a.w, a.h) = fit_size(a);
+    (a.w, a.h) = fit_size(&a);
     render(a);
     schedule_frame(a);
     set_title(a.hwnd, path);
@@ -244,7 +244,7 @@ pub(crate) fn toggle_all() {
 pub(crate) fn toggle_lock_all() {
     let lock = overlays().iter().any(|&p| unsafe { !(*p).locked });
     for p in overlays().to_vec() {
-        let a = unsafe { &mut *p };
+        let mut a = unsafe { UiRef::from_ptr(p) };
         if a.locked != lock {
             a.locked = lock;
             apply_lock(a);
@@ -295,12 +295,12 @@ pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
         overlays().push(a);
         sync_hotkeys(); // the first window takes Ctrl+Alt+G / L
         DragAcceptFiles(hwnd, 1);
-        apply(&mut *a, path, d);
+        apply(UiRef::from_ptr(a), path, d);
         let mut placed = false;
         if let Some(s) = state {
             let m = screen_rect(hwnd);
             if s.w >= 50 && s.h >= 50 && s.w <= (m.right - m.left) * 3 && s.h <= (m.bottom - m.top) * 3 {
-                let app = &mut *a;
+                let mut app = UiRef::from_ptr(a);
                 (app.opacity, app.locked, app.rot, app.flip_h, app.flip_v, app.w, app.h) = (s.opacity, s.locked, s.rot, s.flip_h, s.flip_v, s.w, s.h);
                 // only trust the position if its middle is still on a monitor (it may have been unplugged)
                 let mid = POINT { x: s.x + s.w / 2, y: s.y + s.h / 2 };
@@ -311,9 +311,9 @@ pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
                 render(app);
             }
         }
-        apply_lock(&*a);
+        apply_lock(UiRef::from_ptr(a));
         if !placed {
-            center(&*a, offset);
+            center(UiRef::from_ptr(a), offset);
         }
         ShowWindow(hwnd, SW_SHOW);
         if state.is_none() {
@@ -323,13 +323,13 @@ pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
 }
 
 /// Minimizes to the taskbar (the window has a taskbar button via WS_EX_APPWINDOW).
-pub(crate) fn minimize(a: &mut App) {
+pub(crate) fn minimize(mut a: AppRef) {
     (a.hover, a.hot) = (false, Zone::None);
     unsafe { ShowWindow(a.hwnd, SW_MINIMIZE) };
 }
 
 /// Brings the window back from minimized / hidden and to the front.
-pub(crate) fn show_overlay(a: &mut App) {
+pub(crate) fn show_overlay(a: AppRef) {
     unsafe {
         ShowWindow(a.hwnd, SW_RESTORE);
         SetForegroundWindow(a.hwnd);
@@ -337,7 +337,7 @@ pub(crate) fn show_overlay(a: &mut App) {
 }
 
 /// Stretches the image over the whole monitor it is on (aspect ratio is not kept); a second click restores size and position.
-pub(crate) fn toggle_max(a: &mut App) {
+pub(crate) fn toggle_max(mut a: AppRef) {
     if let Some((x, y, w, h)) = a.restore.take() {
         (a.w, a.h) = (w, h);
         unsafe { SetWindowPos(a.hwnd, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
@@ -354,10 +354,10 @@ pub(crate) fn toggle_max(a: &mut App) {
     render(a);
 }
 
-pub(crate) fn rotate(a: &mut App, dir: u8) {
+pub(crate) fn rotate(mut a: AppRef, dir: u8) {
     a.rot = (a.rot + dir) % 4;
     if a.restore.is_none() {
-        mem::swap(&mut a.w, &mut a.h); // a maximized window keeps filling the screen
+        (a.w, a.h) = (a.h, a.w); // a maximized window keeps filling the screen
     }
     render(a);
     schedule_save(a);
@@ -366,7 +366,7 @@ pub(crate) fn rotate(a: &mut App, dir: u8) {
 /// A locked window is click-through (WS_EX_TRANSPARENT), so it never gets in the way. Since it then
 /// receives no mouse input, a timer lets the user poke through the lock by holding Ctrl over it,
 /// and click to unlock (the right-click menu works too).
-pub(crate) fn apply_lock(a: &App) {
+pub(crate) fn apply_lock(a: AppRef) {
     unsafe {
         if a.locked {
             SetTimer(a.hwnd, T_LOCK, 80, None);
@@ -386,7 +386,7 @@ pub(crate) unsafe fn set_click_through(hwnd: HWND, on: bool) {
 }
 
 /// Timer tick of a locked window: interactive only while Ctrl is held with the cursor over it.
-pub(crate) unsafe fn lock_tick(a: &App) {
+pub(crate) unsafe fn lock_tick(a: AppRef) {
     let (mut pt, mut r) = (POINT { x: 0, y: 0 }, mem::zeroed::<RECT>());
     GetCursorPos(&mut pt);
     GetWindowRect(a.hwnd, &mut r);
@@ -394,7 +394,7 @@ pub(crate) unsafe fn lock_tick(a: &App) {
     set_click_through(a.hwnd, !poke);
 }
 
-pub(crate) fn command(a: &mut App, id: usize) {
+pub(crate) fn command(mut a: AppRef, id: usize) {
     match id {
         ID_LOCK => {
             a.locked = !a.locked;
@@ -410,27 +410,27 @@ pub(crate) fn command(a: &mut App, id: usize) {
         ID_HISTORY => show_dash(),
         ID_PASTE => paste(),
         ID_COPY => copy_image(a),
-        ID_COPY_FILE => copy_files(a.hwnd, slice::from_ref(&a.path)),
+        ID_COPY_FILE => copy_files(a.hwnd, &[a.path.clone()]),
         ID_FIT => {
-            let (w, h) = fit_size(a);
+            let (w, h) = fit_size(&a);
             resize(a, w, h);
         }
         ID_ACTUAL => {
-            let (w, h) = natural_size(a);
+            let (w, h) = natural_size(&a);
             resize(a, w.round() as i32, h.round() as i32);
         }
         ID_TOGGLE_SIZE => {
-            let (nw, nh) = natural_size(a);
-            let (w, h) = toggle_fit_size((a.w, a.h), fit_size(a), (nw.round() as i32, nh.round() as i32));
+            let (nw, nh) = natural_size(&a);
+            let (w, h) = toggle_fit_size((a.w, a.h), fit_size(&a), (nw.round() as i32, nh.round() as i32));
             resize(a, w, h);
         }
-        ID_FOLDER => show_in_folder(&a.path),
+        ID_FOLDER => show_in_folder(&a.path.clone()),
         ID_TOPMOST => unsafe {
             let top = GetWindowLongPtrW(a.hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
             SetWindowPos(a.hwnd, if top { HWND_NOTOPMOST } else { HWND_TOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         },
         ID_QUIT => unsafe {
-            save_settings(a);
+            save_settings(&a);
             PostQuitMessage(0); // process exit tears down every overlay
         },
         ID_ROT_L => rotate(a, 3),
@@ -451,7 +451,7 @@ pub(crate) fn command(a: &mut App, id: usize) {
             a.flip_v = false;
             a.opacity = 100;
             a.restore = None;
-            (a.w, a.h) = fit_size(a);
+            (a.w, a.h) = fit_size(&a);
             render(a);
             schedule_save(a);
         }
@@ -462,11 +462,11 @@ pub(crate) fn command(a: &mut App, id: usize) {
         // Closes this image only (the app quits when the last one goes and no dashboard is showing).
         // WM_DESTROY frees `a`, so nothing may touch it after DestroyWindow.
         ID_EXIT => unsafe {
-            save_settings(a);
+            save_settings(&a);
             DestroyWindow(a.hwnd);
         },
         i if (ID_SCALE..ID_SCALE + SCALES.len()).contains(&i) => {
-            let (nw, nh) = natural_size(a);
+            let (nw, nh) = natural_size(&a);
             let s = SCALES[i - ID_SCALE] as f64 / 100.0;
             resize(a, (nw * s).round() as i32, (nh * s).round() as i32);
         }
@@ -484,8 +484,11 @@ pub(crate) fn command(a: &mut App, id: usize) {
     }
 }
 
-pub(crate) unsafe fn app_of(hwnd: HWND) -> Option<&'static mut App> {
-    (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App).as_mut()
+pub(crate) type AppRef = UiRef<App>;
+
+pub(crate) unsafe fn app_of(hwnd: HWND) -> Option<AppRef> {
+    let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+    (!p.is_null()).then(|| UiRef::from_ptr(p))
 }
 
 pub(crate) fn context_menu(hwnd: HWND) {
@@ -563,7 +566,7 @@ pub(crate) unsafe fn track_leave(hwnd: HWND) {
 
 pub(crate) unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // messages sent while the window is being created / after it is destroyed have no App yet
-    let Some(a) = app_of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
+    let Some(mut a) = app_of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
     match msg {
         WM_LBUTTONDOWN => {
             on_button_down(a, hwnd, lp);
@@ -597,7 +600,7 @@ pub(crate) unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPAR
             let mut pt = POINT { x: 0, y: 0 };
             GetCursorPos(&mut pt);
             ScreenToClient(hwnd, &mut pt);
-            let zone = a.drag.map_or_else(|| zone_at(a, pt.x, pt.y), |d| d.0);
+            let zone = a.drag.map_or_else(|| zone_at(&a, pt.x, pt.y), |d| d.0);
             let cursor = match zone {
                 Zone::Corner => IDC_SIZENWSE,
                 Zone::Right => IDC_SIZEWE,
@@ -643,14 +646,14 @@ pub(crate) unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPAR
     }
 }
 
-unsafe fn on_button_down(a: &mut App, hwnd: HWND, lp: LPARAM) {
+unsafe fn on_button_down(mut a: AppRef, hwnd: HWND, lp: LPARAM) {
     if a.locked {
         // only reachable while Ctrl is held over a locked window (see lock_tick)
         command(a, ID_LOCK);
         return;
     }
     let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
-    let zone = zone_at(a, x, y);
+    let zone = zone_at(&a, x, y);
     let now = (GetMessageTime() as u32, x, y, hwnd as usize);
     let prev = mem::replace(&mut *LAST_DOWN.get(), now);
     if zone == Zone::None && prev.3 == now.3
@@ -673,10 +676,10 @@ unsafe fn on_button_down(a: &mut App, hwnd: HWND, lp: LPARAM) {
     }
 }
 
-unsafe fn on_mouse_move(a: &mut App, hwnd: HWND, lp: LPARAM) {
+unsafe fn on_mouse_move(mut a: AppRef, hwnd: HWND, lp: LPARAM) {
     if let Some((Zone::Close | Zone::Max | Zone::Min, ..)) = a.drag {
         // pressed on a button: it only fires if released still on it
-        let zone = zone_at(a, lp as i16 as i32, (lp >> 16) as i16 as i32);
+        let zone = zone_at(&a, lp as i16 as i32, (lp >> 16) as i16 as i32);
         if zone != a.hot {
             a.hot = zone;
             render(a);
@@ -695,7 +698,7 @@ unsafe fn on_mouse_move(a: &mut App, hwnd: HWND, lp: LPARAM) {
         };
         resize(a, nw, nh);
     } else if !a.frames.is_empty() {
-        let zone = zone_at(a, lp as i16 as i32, (lp >> 16) as i16 as i32);
+        let zone = zone_at(&a, lp as i16 as i32, (lp >> 16) as i16 as i32);
         if !a.hover || zone != a.hot {
             if !a.hover {
                 track_leave(hwnd);
@@ -707,10 +710,10 @@ unsafe fn on_mouse_move(a: &mut App, hwnd: HWND, lp: LPARAM) {
     }
 }
 
-unsafe fn on_button_up(a: &mut App, hwnd: HWND, lp: LPARAM) {
+unsafe fn on_button_up(mut a: AppRef, hwnd: HWND, lp: LPARAM) {
     if let Some((zone, ..)) = a.drag.take() {
         ReleaseCapture();
-        if zone_at(a, lp as i16 as i32, (lp >> 16) as i16 as i32) == zone {
+        if zone_at(&a, lp as i16 as i32, (lp >> 16) as i16 as i32) == zone {
             match zone {
                 Zone::Close => {
                     command(a, ID_EXIT); // destroys the window: `a` is gone after this
@@ -725,7 +728,7 @@ unsafe fn on_button_up(a: &mut App, hwnd: HWND, lp: LPARAM) {
     }
 }
 
-unsafe fn on_key_down(a: &mut App, wp: WPARAM, lp: LPARAM) {
+unsafe fn on_key_down(mut a: AppRef, wp: WPARAM, lp: LPARAM) {
     let first = lp & (1 << 30) == 0; // ignore auto-repeat for the one-shot keys
     match wp as u16 {
         // Escape destroys the window: `a` is gone after it, so nothing may follow this match
@@ -753,7 +756,7 @@ unsafe fn on_key_down(a: &mut App, wp: WPARAM, lp: LPARAM) {
     }
 }
 
-unsafe fn on_mouse_wheel(a: &mut App, wp: WPARAM) {
+unsafe fn on_mouse_wheel(mut a: AppRef, wp: WPARAM) {
     if wp & 0x4 != 0 { // MK_SHIFT: opacity
         let step = if (wp >> 16) as i16 > 0 { 10 } else { -10 };
         a.opacity = (a.opacity as i32 + step).clamp(10, 100) as u32;
@@ -766,7 +769,7 @@ unsafe fn on_mouse_wheel(a: &mut App, wp: WPARAM) {
     }
 }
 
-unsafe fn on_timer(a: &mut App, hwnd: HWND, wp: WPARAM) {
+unsafe fn on_timer(mut a: AppRef, hwnd: HWND, wp: WPARAM) {
     match wp {
         T_FRAME if !a.frames.is_empty() => {
             a.cur = (a.cur + 1) % a.frames.len();
@@ -778,19 +781,19 @@ unsafe fn on_timer(a: &mut App, hwnd: HWND, wp: WPARAM) {
         T_LOCK => lock_tick(a),
         T_SAVE => {
             KillTimer(hwnd, T_SAVE);
-            save_settings(a);
+            save_settings(&a);
         }
         _ => {}
     }
 }
 
-unsafe fn on_destroy(a: &mut App, hwnd: HWND) {
-    let p = a as *mut App;
+unsafe fn on_destroy(a: AppRef, hwnd: HWND) {
+    let p = a.as_ptr();
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
     overlays().retain(|&q| q != p);
     sync_hotkeys(); // the last window gives Ctrl+Alt+G / L back to the other apps
     if !a.path.is_empty() && !a.frames.is_empty() {
-        remember_closed(&a.path, saved_of(a)); // for "Reopen closed window"
+        remember_closed(&a.path, saved_of(&a)); // for "Reopen closed window"
     }
     save_session();
     drop(Box::from_raw(p));

@@ -67,14 +67,14 @@ pub(crate) unsafe fn finish_load(l: Loaded) {
             }
             if l.target != 0 {
                 if let Some(p) = target {
-                    apply(&mut *p, &l.path, img);
+                    apply(UiRef::from_ptr(p), &l.path, img);
                 } // else: that window was closed meanwhile, drop the image
                 if IsWindowVisible(d.hwnd) != 0 {
                     refresh_dash(); // the "open" marks changed
                 }
             } else {
                 if let Some(p) = overlays().iter().copied().find(|&p| (*p).path.eq_ignore_ascii_case(&l.path)) {
-                    show_overlay(&mut *p);
+                    show_overlay(UiRef::from_ptr(p));
                 } else {
                     create_overlay(&l.path, img, l.state.as_ref());
                 }
@@ -107,7 +107,7 @@ pub(crate) fn open_gif(path: &str) {
     let path = abs_path(path);
     let existing = overlays().iter().copied().find(|&p| unsafe { (*p).path.eq_ignore_ascii_case(&path) });
     if let Some(p) = existing {
-        show_overlay(unsafe { &mut *p });
+        show_overlay(unsafe { UiRef::from_ptr(p) });
         history_push(&path);
         if unsafe { IsWindowVisible(dash().hwnd) } != 0 {
             refresh_dash();

@@ -179,7 +179,7 @@ pub(crate) fn copy_text(owner: HWND, s: &str) {
 
 /// Copies the frame on screen at its original size (rotation / flip are not applied) as PNG, which
 /// keeps transparency, plus a plain bitmap on white for apps that only read CF_DIB.
-pub(crate) fn copy_image(a: &App) {
+pub(crate) fn copy_image(a: AppRef) {
     let Some(f) = a.frames.get(a.cur) else { return };
     let (w, h) = (a.gw, a.gh);
     let mut rgba = Vec::with_capacity(f.len() * 4);

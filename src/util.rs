@@ -79,6 +79,16 @@ impl<T> std::ops::DerefMut for UiRef<T> {
 }
 
 impl<T> UiRef<T> {
+    /// # Safety
+    /// `p` stays valid, and UI-thread only, while any copy of the handle is used.
+    pub(crate) unsafe fn from_ptr(p: *mut T) -> Self {
+        UiRef(p)
+    }
+
+    pub(crate) fn as_ptr(self) -> *mut T {
+        self.0
+    }
+
     pub(crate) fn map<U>(self, f: impl FnOnce(&mut T) -> &mut U) -> UiRef<U> {
         UiRef(f(unsafe { &mut *self.0 }))
     }

@@ -373,12 +373,12 @@ mod tests {
         let sizes = (1..=40).flat_map(|w| (1..=40).map(move |h| (w, h))).chain([(800, 1), (800, 2), (2, 800), (640, 360)]);
         for (w, h) in sizes {
             for (locked, maximized) in [(false, false), (true, false), (false, true)] {
-                let a = App {
+                let mut a = App {
                     hwnd, frames: vec![vec![0xFF00_0000; w * h]; 2], delays: vec![100; 2], gw: w, gh: h, cur: 0, paused: false,
                     rot: 0, flip_h: false, flip_v: false, w: w as i32, h: h as i32, opacity: 100, locked, hover: true,
                     hot: Zone::Close, drag: None, path: String::new(), restore: maximized.then_some((0, 0, 100, 100)), speed: SPEED_NORMAL,
                 };
-                render(&a); // a panic here takes the whole app down
+                render(unsafe { UiRef::from_ptr(&mut a) }); // a panic here takes the whole app down
             }
         }
         unsafe { DestroyWindow(hwnd) };
