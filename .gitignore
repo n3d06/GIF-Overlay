@@ -17,3 +17,4 @@ Thumbs.db
 # AI / agents
 .agents/
 skills-lock.json
+.claude/

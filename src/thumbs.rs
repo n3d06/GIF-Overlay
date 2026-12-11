@@ -112,7 +112,7 @@ pub(crate) fn cached_thumb(path: &str, tw: usize, th: usize) -> Option<Thumb> {
         name: Path::new(path).file_name()?.to_string_lossy().into_owned(),
         size: fs::metadata(path).map_or(0, |m| m.len()),
         ready: true,
-        px: b[CACHE_HEAD..].chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect(),
+        px: b[CACHE_HEAD..].as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c)).collect(),
         dims: (n(2) as usize, n(3) as usize),
         anim: (n(4) as usize, n(5)),
     })
