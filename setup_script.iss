@@ -13,7 +13,7 @@ AppPublisherURL={#MyAppURL}
 ChangesAssociations=yes
 
 ; Make the setup look modern
-WizardStyle=modern
+WizardStyle=modern dynamic
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 DefaultDirName={autopf}\{#MyAppName}
