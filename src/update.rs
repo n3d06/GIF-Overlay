@@ -10,8 +10,20 @@ pub(crate) const WM_UPDATE: u32 = WM_APP + 4;
 
 pub(crate) static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Comparable parts of "1.5.0" or "1.5.0-beta.2": a beta sorts before its release.
 pub(crate) fn version_parts(v: &str) -> Vec<u32> {
-    v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+    let v = v.trim_start_matches('v');
+    let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p)));
+    let mut parts: Vec<u32> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    parts.resize(3, 0);
+    match pre {
+        None => parts.push(1),
+        Some(p) => {
+            parts.push(0);
+            parts.extend(p.split('.').filter_map(|x| x.parse::<u32>().ok()));
+        }
+    }
+    parts
 }
 
 /// Asks GitHub for the latest release on a worker thread (Help > Check for updates, or the quiet

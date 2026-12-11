@@ -264,6 +264,10 @@ mod tests {
         assert!(version_parts("v1.4.3") > version_parts("1.3.5"));
         assert!(version_parts("1.10.0") > version_parts("1.9.9")); // numeric, not text, order
         assert!(version_parts("1.3.5") == version_parts("v1.3.5"));
+        assert!(version_parts("v1.5.0") > version_parts("1.5.0-beta.1"));
+        assert!(version_parts("v1.5.0-beta.2") > version_parts("1.5.0-beta.1"));
+        assert!(version_parts("v1.5.0-beta.1") > version_parts("1.4.9"));
+        assert!(version_parts("v1.10.0-beta.1") > version_parts("1.9.9"));
     }
 
     /// The cleanup may only delete files that are not in the history AND are old enough.
