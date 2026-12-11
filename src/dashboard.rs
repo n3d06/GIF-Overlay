@@ -39,7 +39,27 @@ pub(crate) struct Dash {
     pub(crate) loading: Vec<String>, // files being decoded on worker threads
     pub(crate) place: Option<DashPlace>,
     pub(crate) start_max: bool,
+    pub(crate) zoom: usize,
+    pub(crate) wheel: i32,
+    pub(crate) hover: Hover,
 }
+
+#[derive(Default)]
+pub(crate) struct Hover {
+    pub(crate) path: Option<String>,
+    pub(crate) playing: bool,
+    pub(crate) frame: usize,
+    pub(crate) previews: Vec<Preview>,
+    pub(crate) pending: Vec<String>,
+}
+
+pub(crate) const THUMB_SIZES: [(f32, f32); 5] = [(96.0, 75.0), (120.0, 93.0), (144.0, 112.0), (192.0, 149.0), (256.0, 199.0)];
+
+pub(crate) const ZOOM_DEFAULT: usize = 2;
+
+const T_HOVER: usize = 1;
+
+const T_PLAY: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct DashPlace {
@@ -83,11 +103,11 @@ pub(crate) fn refresh_dash() {
         .filter(|p| fs::metadata(p).is_ok())
         .filter_map(|p| match old.iter().position(|t| t.path == p) {
             Some(i) => Some(old.swap_remove(i)), // keep what is already built (or still being built)
-            None => {
+            None => cached_thumb(&p, d.tw, d.th).or_else(|| {
                 let t = placeholder_thumb(&p, d.tw, d.th)?;
                 missing.push(p);
                 Some(t)
-            }
+            }),
         })
         .collect();
     match d.sort {
@@ -144,11 +164,211 @@ pub(crate) fn refresh_dash() {
 
 /// The picture of a history item in the list: its thumbnail, with the green dot while it is open.
 unsafe fn thumb_bitmap(d: &Dash, t: &Thumb) -> HBITMAP {
-    let mut px = t.px.clone(); // the dot is drawn on a copy so the cached thumbnail stays clean
-    if is_open(&t.path) {
+    item_bitmap(d, &t.px, &t.path)
+}
+
+unsafe fn item_bitmap(d: &Dash, px: &[u32], path: &str) -> HBITMAP {
+    let mut px = px.to_vec(); // the dot is drawn on a copy so the cached thumbnail stays clean
+    if is_open(path) {
         draw_open_badge(&mut px, d.tw, d.scale);
     }
     CreateBitmap(d.tw as i32, d.th as i32, 1, 32, px.as_ptr() as *const c_void)
+}
+
+unsafe fn set_item_image(i: usize, px: &[u32]) {
+    let d = dash();
+    let bmp = item_bitmap(d, px, &d.items[i].path);
+    let himl = SendMessageW(d.list, LVM_GETIMAGELIST, LVSIL_NORMAL as usize, 0) as HIMAGELIST;
+    ImageList_Replace(himl, i as i32, bmp, null_mut());
+    DeleteObject(bmp);
+    SendMessageW(d.list, LVM_REDRAWITEMS, i, i as isize);
+}
+
+unsafe fn item_at(pt: POINT) -> Option<String> {
+    let mut hit: LVHITTESTINFO = mem::zeroed();
+    hit.pt = pt;
+    SendMessageW(dash().list, LVM_HITTEST, 0, &mut hit as *mut LVHITTESTINFO as isize);
+    if hit.iItem >= 0 && hit.flags & (LVHT_ONITEMICON | LVHT_ONITEMLABEL) != 0 { item_path(hit.iItem as usize) } else { None }
+}
+
+unsafe fn item_under_cursor() -> Option<String> {
+    let d = dash();
+    if IsWindowVisible(d.hwnd) == 0 || IsIconic(d.hwnd) != 0 {
+        return None;
+    }
+    let mut pt: POINT = mem::zeroed();
+    let mut r: RECT = mem::zeroed();
+    GetCursorPos(&mut pt);
+    ScreenToClient(d.list, &mut pt);
+    GetClientRect(d.list, &mut r);
+    if pt.x < r.left || pt.y < r.top || pt.x >= r.right || pt.y >= r.bottom {
+        return None;
+    }
+    item_at(pt)
+}
+
+pub(crate) unsafe fn hover_move(lp: LPARAM) {
+    let path = item_at(POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 });
+    if path != dash().hover.path {
+        stop_preview();
+        let d = dash();
+        if path.is_some() {
+            SetTimer(d.hwnd, T_HOVER, 250, None);
+        }
+        d.hover.path = path;
+    }
+}
+
+unsafe fn stop_preview() {
+    let d = dash();
+    KillTimer(d.hwnd, T_HOVER);
+    KillTimer(d.hwnd, T_PLAY);
+    let path = d.hover.path.take();
+    if mem::take(&mut d.hover.playing) {
+        if let Some(i) = path.and_then(|p| d.items.iter().position(|t| t.path == p)) {
+            set_item_image(i, &d.items[i].px.clone());
+        }
+    }
+}
+
+unsafe fn drop_previews() {
+    stop_preview();
+    dash().hover.previews.clear();
+}
+
+unsafe fn on_hover_timer() {
+    let d = dash();
+    KillTimer(d.hwnd, T_HOVER);
+    let Some(path) = d.hover.path.clone() else { return };
+    if item_under_cursor().as_ref() != Some(&path) {
+        stop_preview();
+        return;
+    }
+    if !d.items.iter().any(|t| t.path == path && t.anim.0 > 1) {
+        return;
+    }
+    if let Some(k) = d.hover.previews.iter().position(|p| p.path == path) {
+        let p = d.hover.previews.remove(k);
+        d.hover.previews.insert(0, p);
+        start_play();
+    } else if !d.hover.pending.contains(&path) {
+        d.hover.pending.push(path.clone());
+        spawn_preview(path);
+    }
+}
+
+unsafe fn on_preview(lp: LPARAM) {
+    const BUDGET: usize = 96 << 20;
+    let (path, preview) = *Box::from_raw(lp as *mut (String, Option<Preview>));
+    let d = dash();
+    d.hover.pending.retain(|p| *p != path);
+    let Some(p) = preview.filter(|p| p.frames.len() > 1 && p.frames[0].len() == d.tw * d.th) else { return };
+    let frame_bytes = d.tw * d.th * 4;
+    d.hover.previews.insert(0, p);
+    let mut total = 0;
+    d.hover.previews.retain(|p| {
+        total += p.frames.len() * frame_bytes;
+        total <= BUDGET
+    });
+    if d.hover.path.as_ref() == Some(&path) && !d.hover.playing {
+        start_play();
+    }
+}
+
+unsafe fn start_play() {
+    let d = dash();
+    d.hover.playing = true;
+    d.hover.frame = 0;
+    show_frame();
+}
+
+unsafe fn show_frame() {
+    let d = dash();
+    let Some(path) = d.hover.path.clone() else { return };
+    let (Some(i), Some(p)) = (d.items.iter().position(|t| t.path == path), d.hover.previews.iter().find(|p| p.path == path)) else {
+        stop_preview();
+        return;
+    };
+    let f = d.hover.frame % p.frames.len();
+    let (px, delay) = (p.frames[f].clone(), p.delays[f]);
+    set_item_image(i, &px);
+    SetTimer(d.hwnd, T_PLAY, delay.max(20), None);
+}
+
+unsafe fn on_play_timer() {
+    let d = dash();
+    if item_under_cursor() != d.hover.path {
+        stop_preview();
+        return;
+    }
+    d.hover.frame += 1;
+    show_frame();
+}
+
+unsafe fn apply_thumb_size(d: &mut Dash) {
+    let (w, h) = THUMB_SIZES[d.zoom];
+    let s = |v: f32| (v * d.scale) as i32;
+    (d.tw, d.th) = (s(w) as usize, s(h) as usize);
+    SendMessageW(d.list, LVM_SETICONSPACING, 0, ((d.th as isize + s(60.0) as isize) << 16) | (d.tw as isize + s(28.0) as isize));
+}
+
+pub(crate) unsafe fn dash_wheel(delta: i16) {
+    let d = dash();
+    d.wheel += delta as i32;
+    let steps = d.wheel / 120;
+    if steps != 0 {
+        d.wheel -= steps * 120;
+        set_zoom((d.zoom as i32 + steps).clamp(0, THUMB_SIZES.len() as i32 - 1) as usize);
+    }
+}
+
+unsafe fn set_zoom(zoom: usize) {
+    let d = dash();
+    if zoom == d.zoom {
+        return;
+    }
+    let anchor = item_under_cursor().or_else(|| selected().and_then(item_path));
+    drop_previews();
+    cancel_thumbs();
+    let (ow, oh) = (d.tw, d.th);
+    d.zoom = zoom;
+    apply_thumb_size(d);
+    for t in &mut d.items {
+        match cached_thumb(&t.path, d.tw, d.th) {
+            Some(c) => *t = c,
+            None => {
+                t.px = rescale(&t.px, ow, oh, d.tw, d.th);
+                t.ready = false;
+            }
+        }
+    }
+    refresh_dash();
+    spawn_thumbs(d.items.iter().filter(|t| !t.ready).map(|t| t.path.clone()).collect());
+    if let Some(i) = anchor.and_then(|p| d.items.iter().position(|t| t.path == p)) {
+        SendMessageW(d.list, LVM_ENSUREVISIBLE, i, 0);
+    }
+    write_settings(saved_opacity());
+}
+
+pub(crate) fn file_size_text(bytes: u64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1 << 20 => format!("{:.0} KB", b as f64 / 1024.0),
+        b => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
+    }
+}
+
+pub(crate) fn info_tip(t: &Thumb) -> String {
+    let mut facts = Vec::new();
+    if t.dims.0 > 0 {
+        facts.push(format!("{} × {} px", t.dims.0, t.dims.1));
+    }
+    if t.anim.0 > 1 {
+        facts.push(trf("{} frames", &[&t.anim.0.to_string()]));
+        facts.push(format!("{:.1} s", t.anim.1 as f64 / 1000.0));
+    }
+    facts.push(file_size_text(t.size));
+    format!("{}\r\n{}\r\n{}", t.name, facts.join(" · "), t.path)
 }
 
 /// Is this file shown in an image window right now?
@@ -498,6 +718,18 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             on_thumb(lp);
             0
         }
+        WM_PREVIEW => {
+            on_preview(lp);
+            0
+        }
+        WM_TIMER if wp == T_HOVER => {
+            on_hover_timer();
+            0
+        }
+        WM_TIMER if wp == T_PLAY => {
+            on_play_timer();
+            0
+        }
         WM_FETCHED => {
             if dash().loading.is_empty() {
                 SetWindowTextW(hwnd, wide("GIF Overlay").as_ptr());
@@ -537,9 +769,10 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
 
 unsafe fn show_how_to(hwnd: HWND) {
     // one translated line per entry; "" is a blank line between the sections
-    const LINES: [&str; 23] = [
+    const LINES: [&str; 24] = [
         "OPEN AN IMAGE",
         "\u{2022} Use File > Add image, drop a file here, or double-click a thumbnail.",
+        "\u{2022} Rest the mouse on a thumbnail to play it and see its details. Ctrl + mouse wheel changes the thumbnail size.",
         "\u{2022} Ctrl+V pastes a screenshot, a copied file, or an image link (http / https).",
         "\u{2022} Right-click a thumbnail: Open, Show in folder, Copy file (Ctrl+C), Copy path, Remove (Delete).",
         "\u{2022} Ctrl+click or Shift+click selects several thumbnails (Ctrl+A selects all). Enter opens them, Delete removes them, Ctrl+C copies the files.",
@@ -686,6 +919,12 @@ unsafe fn on_list_notify(hwnd: HWND, lp: LPARAM) {
             } else if key == 0x43 && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
                 copy_files(hwnd, &selected_paths()); // the files, and their paths as text
             }
+        } else if nm.code == LVN_GETINFOTIPW {
+            let tip = &mut *(lp as *mut NMLVGETINFOTIPW);
+            if let Some(t) = dash().items.get(tip.iItem as usize).filter(|_| tip.cchTextMax > 0) {
+                let text: Vec<u16> = info_tip(t).encode_utf16().take(tip.cchTextMax as usize - 1).chain([0]).collect();
+                std::ptr::copy_nonoverlapping(text.as_ptr(), tip.pszText, text.len());
+            }
         }
     }
 }
@@ -695,15 +934,12 @@ unsafe fn on_thumb(lp: LPARAM) {
     let d = dash();
     let Some(i) = d.items.iter().position(|t| t.path == path) else { return }; // removed meanwhile
     match thumb {
+        Some(t) if t.px.len() != d.tw * d.th => {} // built before a size change
         // only this item's picture changes: rebuilding the whole list for every thumbnail kept the
         // window busy for most of the loading (4.3 s of 4.4 s for 100 photos)
         Some(t) => {
             d.items[i] = t;
-            let bmp = thumb_bitmap(d, &d.items[i]);
-            let himl = SendMessageW(d.list, LVM_GETIMAGELIST, LVSIL_NORMAL as usize, 0) as HIMAGELIST;
-            ImageList_Replace(himl, i as i32, bmp, null_mut());
-            DeleteObject(bmp);
-            SendMessageW(d.list, LVM_REDRAWITEMS, i, i as isize);
+            set_item_image(i, &d.items[i].px.clone());
         }
         None => d.items[i].ready = true, // undecodable: keep the blank, do not retry
     }
@@ -844,7 +1080,9 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
 
     // Explorer-style selection and system UI font, like any native app
     SetWindowTheme(list, wide("Explorer").as_ptr(), null());
-    SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_DOUBLEBUFFER as isize);
+    SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_DOUBLEBUFFER | LVS_EX_INFOTIP) as isize);
+    let tips = SendMessageW(list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+    SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, s(480.0) as isize);
     let mut ncm: NONCLIENTMETRICSW = mem::zeroed();
     ncm.cbSize = mem::size_of::<NONCLIENTMETRICSW>() as u32;
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &mut ncm as *mut _ as *mut c_void, 0, dpi);
@@ -865,10 +1103,17 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
     let hotkeys = json_val(&settings, "GlobalHotkeys").is_none_or(|v| v != "false"); // on unless turned off
     build_menu(hwnd, &MenuState { sort, restore, lang: pref, auto_update: upd.auto, theme: theme::pref() });
 
-    let (tw, th) = (s(144.0) as usize, s(112.0) as usize);
-    SendMessageW(list, LVM_SETICONSPACING, 0, ((th as isize + s(60.0) as isize) << 16) | (tw as isize + s(28.0) as isize));
-    *dash() = Dash { hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw, th, items: Vec::new(), loading: Vec::new(), place, start_max };
+    let zoom = json_val(&settings, "ThumbSize")
+        .and_then(|v| v.parse::<f32>().ok())
+        .and_then(|w| THUMB_SIZES.iter().position(|s| s.0 == w))
+        .unwrap_or(ZOOM_DEFAULT);
+    *dash() = Dash {
+        hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw: 0, th: 0, items: Vec::new(), loading: Vec::new(),
+        place, start_max, zoom, wheel: 0, hover: Hover::default(),
+    };
+    apply_thumb_size(dash());
     apply_dash_theme();
+    prune_thumb_cache();
     DragAcceptFiles(hwnd, 1);
     // Ctrl+Alt+G / Ctrl+Alt+L are registered when the first image window opens (sync_hotkeys)
     layout();
@@ -914,6 +1159,8 @@ unsafe fn apply_dash_theme() {
     SendMessageW(d.list, LVM_SETBKCOLOR, 0, theme::window_bg() as isize);
     SendMessageW(d.list, LVM_SETTEXTBKCOLOR, 0, theme::window_bg() as isize);
     SendMessageW(d.list, LVM_SETTEXTCOLOR, 0, theme::text() as isize);
+    let tips = SendMessageW(d.list, LVM_GETTOOLTIPS, 0, 0) as HWND;
+    SetWindowTheme(tips, wide(if theme::dark() { "DarkMode_Explorer" } else { "Explorer" }).as_ptr(), null());
     DrawMenuBar(d.hwnd);
     InvalidateRect(d.hwnd, null(), 1);
     InvalidateRect(d.list, null(), 1);
@@ -928,6 +1175,8 @@ unsafe fn reapply_theme(hwnd: HWND) {
     SetMenu(hwnd, null_mut());
     DestroyMenu(old);
     build_menu(hwnd, &MenuState { sort: d.sort, restore: d.restore, lang: d.lang, auto_update: d.upd.auto, theme: theme::pref() });
+    drop_previews();
+    cancel_thumbs();
     d.items.clear(); // the thumbnails are blended onto the background color: build them again
     refresh_dash();
 }
@@ -962,5 +1211,12 @@ mod tests {
         for bad in ["", "1,2,3", "10,20,970,580,2", "0,0,50,50,0", "a,b,c,d,0", "10,20,970,580,0,1"] {
             assert_eq!(DashPlace::parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn info_tip_lines() {
+        assert_eq!((file_size_text(900), file_size_text(5 * 1024), file_size_text(3 << 20)), ("900 B".into(), "5 KB".into(), "3.0 MB".into()));
+        let t = Thumb { path: r"C:\a\b.png".into(), name: "b.png".into(), size: 2048, ready: true, px: Vec::new(), dims: (640, 480), anim: (1, 0) };
+        assert_eq!(info_tip(&t), "b.png\r\n640 × 480 px · 2 KB\r\nC:\\a\\b.png");
     }
 }

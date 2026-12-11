@@ -145,6 +145,9 @@ fn main() {
             loading: Vec::new(),
             place: None,
             start_max: false,
+            zoom: ZOOM_DEFAULT,
+            wheel: 0,
+            hover: Hover::default(),
         });
 
         let hinst = GetModuleHandleW(null());
@@ -175,6 +178,14 @@ fn main() {
 
         let mut msg: MSG = mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.hwnd == dash().list {
+                if msg.message == WM_MOUSEMOVE {
+                    hover_move(msg.lParam);
+                } else if msg.message == WM_MOUSEWHEEL && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
+                    dash_wheel((msg.wParam >> 16) as i16);
+                    continue;
+                }
+            }
             // Ctrl+V works in every window of the app (not on key repeat),
             if msg.message == WM_KEYDOWN && msg.wParam == 0x56 && msg.lParam & (1 << 30) == 0 && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
                 paste();

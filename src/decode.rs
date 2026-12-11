@@ -14,9 +14,21 @@ pub type Decoded = (usize, usize, Vec<Vec<u32>>, Vec<u32>);
 pub fn decode(path: &str, max: usize) -> Result<Decoded, String> {
     // one decode at a time: ten big GIFs dropped together must not need ten times the memory budget
     let _one_at_a_time = DECODE.lock().unwrap_or_else(|e| e.into_inner());
+    decode_anim(path, max).or_else(|_| decode_wic(path, None).map(|(d, _)| d))
+}
+
+/// (width, height, first frame, image width, image height); no shared lock, so several run at once.
+pub fn decode_thumb(path: &str, tw: usize, th: usize) -> Result<(usize, usize, Vec<u32>, usize, usize), String> {
+    match decode_anim(path, 1) {
+        Ok((w, h, mut f, _)) => Ok((w, h, f.swap_remove(0), w, h)),
+        Err(_) => decode_wic(path, Some((tw, th))).map(|((w, h, mut f, _), (gw, gh))| (w, h, f.swap_remove(0), gw, gh)),
+    }
+}
+
+fn decode_anim(path: &str, max: usize) -> Result<Decoded, String> {
     let mut head = [0u8; 12];
     let _ = fs::File::open(path).and_then(|mut f| std::io::Read::read(&mut f, &mut head));
-    let anim = if head.starts_with(b"GIF8") {
+    if head.starts_with(b"GIF8") {
         decode_gif(path, max)
     } else if head.starts_with(b"\x89PNG") {
         decode_apng(path, max)
@@ -24,8 +36,93 @@ pub fn decode(path: &str, max: usize) -> Result<Decoded, String> {
         decode_webp(path, max)
     } else {
         Err(String::new())
+    }
+}
+
+/// (frames, total ms) without decoding; (1, 0) for a still image.
+pub fn anim_info(path: &str) -> (usize, u32) {
+    let b = fs::read(path).unwrap_or_default();
+    let (n, ms) = if b.starts_with(b"GIF8") {
+        gif_info(&b)
+    } else if b.starts_with(b"\x89PNG") {
+        apng_info(&b)
+    } else if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        webp_info(&b)
+    } else {
+        (0, 0)
     };
-    anim.or_else(|_| decode_wic(path))
+    if n > 1 { (n, ms) } else { (1, 0) }
+}
+
+fn gif_info(b: &[u8]) -> (usize, u32) {
+    let (mut n, mut ms, mut delay) = (0, 0, 0);
+    let skip_blocks = |mut i: usize| -> Option<usize> {
+        loop {
+            let len = *b.get(i)? as usize;
+            i += 1 + len;
+            if len == 0 {
+                return Some(i);
+            }
+        }
+    };
+    let table = |flags: u8| if flags & 0x80 != 0 { 3 << ((flags & 7) + 1) } else { 0 };
+    let mut i = 13 + table(*b.get(10).unwrap_or(&0));
+    let mut step = || -> Option<bool> {
+        match *b.get(i)? {
+            0x21 => {
+                if b.get(i + 1) == Some(&0xF9) && b.get(i + 2) == Some(&4) {
+                    delay = u16::from_le_bytes([*b.get(i + 4)?, *b.get(i + 5)?]) as u32;
+                }
+                i = skip_blocks(i + 2)?;
+            }
+            0x2C => {
+                i = skip_blocks(i + 11 + table(*b.get(i + 9)?))?;
+                n += 1;
+                ms += if delay <= 1 { 100 } else { delay * 10 };
+                delay = 0;
+            }
+            _ => return None,
+        }
+        Some(true)
+    };
+    while step().is_some() {}
+    (n, ms)
+}
+
+fn apng_info(b: &[u8]) -> (usize, u32) {
+    let (mut n, mut ms, mut animated, mut i) = (0, 0, false, 8);
+    while let Some(head) = b.get(i..i + 8) {
+        let len = u32::from_be_bytes(head[..4].try_into().unwrap()) as usize;
+        let Some(data) = b.get(i + 8..i + 8 + len) else { break };
+        match &head[4..] {
+            b"acTL" => animated = true,
+            b"fcTL" if len >= 26 => {
+                let (num, den) = (u16::from_be_bytes([data[20], data[21]]) as u32, u16::from_be_bytes([data[22], data[23]]) as u32);
+                let d = num * 1000 / if den == 0 { 100 } else { den };
+                n += 1;
+                ms += if d <= 10 { 100 } else { d };
+            }
+            b"IEND" => break,
+            _ => {}
+        }
+        i += 12 + len;
+    }
+    if animated { (n, ms) } else { (0, 0) }
+}
+
+fn webp_info(b: &[u8]) -> (usize, u32) {
+    let (mut n, mut ms, mut i) = (0, 0, 12);
+    while let Some(head) = b.get(i..i + 8) {
+        let len = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
+        if &head[..4] == b"ANMF" {
+            let Some(d) = b.get(i + 20..i + 23) else { break };
+            let d = u32::from_le_bytes([d[0], d[1], d[2], 0]);
+            n += 1;
+            ms += if d <= 10 { 100 } else { d };
+        }
+        i += 8 + len + len % 2;
+    }
+    (n, ms)
 }
 
 /// How many full-canvas frames fit the memory budget (running out of RAM aborts the app).
@@ -141,9 +238,10 @@ fn decode_apng(path: &str, max: usize) -> Result<Decoded, String> {
 }
 
 /// First frame as premultiplied BGRA, which is exactly what WIC's 32bppPBGRA gives.
-fn decode_wic(path: &str) -> Result<Decoded, String> {
+/// `fit`: decode near twice that box. Also returns the image size after EXIF rotation.
+fn decode_wic(path: &str, fit: Option<(usize, usize)>) -> Result<(Decoded, (usize, usize)), String> {
     use windows::{
-        core::HSTRING,
+        core::{Interface, HSTRING},
         Win32::{
             Foundation::GENERIC_READ,
             Graphics::Imaging::*,
@@ -168,8 +266,21 @@ fn decode_wic(path: &str) -> Result<Decoded, String> {
             8 => 3,
             _ => 0,
         });
+        let (mut fw, mut fh) = (0u32, 0u32);
+        frame.GetSize(&mut fw, &mut fh).map_err(e)?;
+        let full = if opts & 1 != 0 { (fh as usize, fw as usize) } else { (fw as usize, fh as usize) };
+        let k = fit.filter(|_| full.0 > 0 && full.1 > 0).map_or(1.0, |(tw, th)| {
+            (2.0 * (tw as f64 / full.0 as f64).min(th as f64 / full.1 as f64)).min(1.0)
+        });
+        let mut src: IWICBitmapSource = frame.cast().map_err(e)?;
+        if k < 1.0 {
+            let scaler = factory.CreateBitmapScaler().map_err(e)?;
+            let (sw, sh) = (((fw as f64 * k).ceil() as u32).max(1), ((fh as f64 * k).ceil() as u32).max(1));
+            scaler.Initialize(&frame, sw, sh, WICBitmapInterpolationModeFant).map_err(e)?;
+            src = scaler.cast().map_err(e)?;
+        }
         let rotator = factory.CreateBitmapFlipRotator().map_err(e)?;
-        rotator.Initialize(&frame, WICBitmapTransformOptions(opts)).map_err(e)?;
+        rotator.Initialize(&src, WICBitmapTransformOptions(opts)).map_err(e)?;
         let conv = factory.CreateFormatConverter().map_err(e)?;
         conv.Initialize(&rotator, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)
             .map_err(e)?;
@@ -184,7 +295,7 @@ fn decode_wic(path: &str) -> Result<Decoded, String> {
         let mut px = vec![0u32; w as usize * h as usize];
         conv.CopyPixels(null(), w * 4, slice::from_raw_parts_mut(px.as_mut_ptr() as *mut u8, px.len() * 4))
             .map_err(e)?;
-        Ok((w as usize, h as usize, vec![px], vec![100]))
+        Ok(((w as usize, h as usize, vec![px], vec![100]), full))
     }
 }
 
@@ -264,6 +375,7 @@ mod tests {
         }
         let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
         assert_eq!((gw, gh, frames.len(), delays.clone()), (2, 2, 2, vec![100, 50]));
+        assert_eq!(anim_info(path.to_str().unwrap()), (2, 150));
         assert_eq!(frames[0], vec![0xFFFF_0000; 4]);
         assert_eq!(frames[1], vec![0; 4]);
         let _ = fs::remove_file(path);
@@ -298,10 +410,28 @@ mod tests {
         fs::write(&path, [b"RIFF".to_vec(), (body.len() as u32).to_le_bytes().to_vec(), body].concat()).unwrap();
         let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
         assert_eq!((gw, gh, frames.len(), delays), (2, 2, 2, vec![50, 100]));
+        assert_eq!(anim_info(path.to_str().unwrap()), (2, 150));
         // the crate's alpha blend may land one off (254 for 255), so compare each channel with a margin of 1
         let near = |p: u32, want: u32| (0..4).all(|i| ((p >> (i * 8)) & 0xFF).abs_diff((want >> (i * 8)) & 0xFF) <= 1);
         assert!(near(frames[0][0], 0xFFFF_0000), "{:08x}", frames[0][0]);
         assert!(near(frames[1][0], 0xFF00_00FF), "{:08x}", frames[1][0]);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn thumb_decodes_big_stills_small() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        let path = std::env::temp_dir().join("gif_overlay_test_big.png");
+        {
+            let mut enc = png::Encoder::new(fs::File::create(&path).unwrap(), 1200, 800);
+            enc.set_color(png::ColorType::Rgba);
+            enc.write_header().unwrap().write_image_data(&[0, 128, 255, 255].repeat(1200 * 800)).unwrap();
+        }
+        let (w, h, px, gw, gh) = decode_thumb(path.to_str().unwrap(), 144, 112).unwrap();
+        assert_eq!((gw, gh), (1200, 800));
+        assert!(w <= 288 && h <= 224 && w >= 144, "{w}x{h}");
+        assert_eq!(px.len(), w * h);
+        assert_eq!(px[0], 0xFF00_80FF);
         let _ = fs::remove_file(path);
     }
 
@@ -324,6 +454,7 @@ mod tests {
         }
         let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
         assert_eq!((gw, gh, frames.len(), delays[0]), (2, 2, 2, 50));
+        assert_eq!(anim_info(path.to_str().unwrap()), (2, delays.iter().sum()));
         assert_eq!(frames[0][0], 0xFFFF_0000);
         assert_eq!(frames[1][3], 0xFFFF_0000); // untouched pixel
         let p = frames[1][0]; // blue (a=128) over red: opaque, red fades to ~127, blue ~128

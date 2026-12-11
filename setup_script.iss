@@ -69,6 +69,7 @@ Type: files; Name: "{app}\history.txt"
 Type: files; Name: "{app}\session.txt"
 Type: files; Name: "{app}\*.tmp"
 Type: filesandordirs; Name: "{app}\pasted"
+Type: filesandordirs; Name: "{app}\thumbs"
 Type: dirifempty; Name: "{app}"
 
 [Run]
