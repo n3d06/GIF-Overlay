@@ -182,7 +182,7 @@ pub(crate) fn auto_check_update() {
 pub(crate) unsafe fn show_update_result(hwnd: HWND, mut res: Result<String, String>, silent: bool) {
     CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
     if silent {
-        let d = dash();
+        let mut d = dash();
         if res.is_ok() {
             d.upd.last_check = today(); // a failed check (offline) is retried at the next start
         }

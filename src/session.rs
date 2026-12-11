@@ -77,7 +77,7 @@ pub(crate) static CLOSED: UiCell<Vec<(String, Saved)>> = UiCell::new(Vec::new())
 const CLOSED_MAX: usize = 10;
 
 pub(crate) fn remember_closed(path: &str, s: Saved) {
-    let v = CLOSED.get();
+    let mut v = CLOSED.get();
     v.push((path.to_string(), s));
     if v.len() > CLOSED_MAX {
         v.remove(0);
@@ -95,7 +95,7 @@ pub(crate) fn take_closed(stack: &mut Vec<(String, Saved)>, exists: impl Fn(&str
 }
 
 pub(crate) fn reopen_closed() {
-    if let Some((p, s)) = take_closed(CLOSED.get(), |p| fs::metadata(p).is_ok()) {
+    if let Some((p, s)) = take_closed(&mut CLOSED.get(), |p| fs::metadata(p).is_ok()) {
         start_load_with(&p, null_mut(), Some(s)); // comes back where it was, with its opacity, lock and rotation
     }
 }

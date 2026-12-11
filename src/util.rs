@@ -33,7 +33,6 @@ pub(crate) fn abs_path(p: &str) -> String {
 /// State that only the UI thread touches: every window procedure runs there, and the worker
 /// threads only post messages (they never read these globals). It replaces `static mut`, keeps the
 /// one `unsafe` in a single place, and panics if a second thread ever calls `get`.
-/// Callers must not hold the returned reference across a call that fetches it again.
 pub(crate) struct UiCell<T> {
     value: std::cell::UnsafeCell<T>,
     owner: std::sync::OnceLock<std::thread::ThreadId>,
@@ -46,10 +45,41 @@ impl<T> UiCell<T> {
         UiCell { value: std::cell::UnsafeCell::new(value), owner: std::sync::OnceLock::new() }
     }
 
-    #[allow(clippy::mut_from_ref)]
-    pub(crate) fn get(&'static self) -> &'static mut T {
+    pub(crate) fn get(&'static self) -> UiRef<T> {
         let id = *self.owner.get_or_init(|| std::thread::current().id());
         assert_eq!(id, std::thread::current().id(), "UI-only state used from another thread");
-        unsafe { &mut *self.value.get() }
+        UiRef(self.value.get())
+    }
+}
+
+/// A handle to UI state that borrows it only for the expression using it, so keeping one across a
+/// call that re-enters a window procedure (which fetches the state again) never makes two `&mut`.
+/// A reference taken from it must not be kept across such a call.
+pub(crate) struct UiRef<T: 'static>(*mut T);
+
+impl<T> Clone for UiRef<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for UiRef<T> {}
+
+impl<T> std::ops::Deref for UiRef<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        unsafe { &*self.0 }
+    }
+}
+
+impl<T> std::ops::DerefMut for UiRef<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        unsafe { &mut *self.0 }
+    }
+}
+
+impl<T> UiRef<T> {
+    pub(crate) fn map<U>(self, f: impl FnOnce(&mut T) -> &mut U) -> UiRef<U> {
+        UiRef(f(unsafe { &mut *self.0 }))
     }
 }

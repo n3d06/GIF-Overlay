@@ -82,12 +82,12 @@ impl DashPlace {
 
 pub(crate) static DASH: UiCell<Option<Dash>> = UiCell::new(None);
 
-pub(crate) fn dash() -> &'static mut Dash {
-    DASH.get().as_mut().unwrap()
+pub(crate) fn dash() -> UiRef<Dash> {
+    DASH.get().map(|d| d.as_mut().expect("dashboard not created"))
 }
 
 pub(crate) fn refresh_dash() {
-    let d = dash();
+    let mut d = dash();
     let keep_selected = selected_paths(); // an image opening or closing must not wipe a Ctrl+click selection
     let mut history = history_read().unwrap_or_default();
     // forget entries whose file is gone; an unplugged drive keeps its entries (they are only hidden)
@@ -130,7 +130,7 @@ pub(crate) fn refresh_dash() {
         SendMessageW(d.list, LVM_DELETEALLITEMS, 0, 0);
         let himl = ImageList_Create(d.tw as i32, d.th as i32, ILC_COLOR32, d.items.len() as i32, 4);
         for t in &d.items {
-            let bmp = thumb_bitmap(d, t);
+            let bmp = thumb_bitmap(&d, t);
             ImageList_Add(himl, bmp, null_mut());
             DeleteObject(bmp);
         }
@@ -138,8 +138,16 @@ pub(crate) fn refresh_dash() {
         if prev != 0 {
             ImageList_Destroy(prev as HIMAGELIST);
         }
-        for (i, t) in d.items.iter().enumerate() {
-            let label = if is_open(&t.path) { trf("{} (open)", &[&t.name]) } else { t.name.clone() };
+        // inserting re-enters dash_proc: hold nothing borrowed from `d`
+        let rows: Vec<(String, bool)> = d
+            .items
+            .iter()
+            .map(|t| {
+                let label = if is_open(&t.path) { trf("{} (open)", &[&t.name]) } else { t.name.clone() };
+                (label, keep_selected.contains(&t.path))
+            })
+            .collect();
+        for (i, (label, selected)) in rows.into_iter().enumerate() {
             let mut name = wide(&label);
             let mut it: LVITEMW = mem::zeroed();
             it.mask = LVIF_TEXT | LVIF_IMAGE;
@@ -147,7 +155,7 @@ pub(crate) fn refresh_dash() {
             it.iImage = i as i32;
             it.pszText = name.as_mut_ptr();
             SendMessageW(d.list, LVM_INSERTITEMW, 0, &it as *const _ as isize);
-            if keep_selected.contains(&t.path) {
+            if selected {
                 let mut st: LVITEMW = mem::zeroed();
                 st.stateMask = LVIS_SELECTED;
                 st.state = LVIS_SELECTED;
@@ -177,7 +185,7 @@ unsafe fn item_bitmap(d: &Dash, px: &[u32], path: &str) -> HBITMAP {
 
 unsafe fn set_item_image(i: usize, px: &[u32]) {
     let d = dash();
-    let bmp = item_bitmap(d, px, &d.items[i].path);
+    let bmp = item_bitmap(&d, px, &d.items[i].path);
     let himl = SendMessageW(d.list, LVM_GETIMAGELIST, LVSIL_NORMAL as usize, 0) as HIMAGELIST;
     ImageList_Replace(himl, i as i32, bmp, null_mut());
     DeleteObject(bmp);
@@ -211,7 +219,7 @@ pub(crate) unsafe fn hover_move(lp: LPARAM) {
     let path = item_at(POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 });
     if path != dash().hover.path {
         stop_preview();
-        let d = dash();
+        let mut d = dash();
         if path.is_some() {
             SetTimer(d.hwnd, T_HOVER, 250, None);
         }
@@ -220,7 +228,7 @@ pub(crate) unsafe fn hover_move(lp: LPARAM) {
 }
 
 unsafe fn stop_preview() {
-    let d = dash();
+    let mut d = dash();
     KillTimer(d.hwnd, T_HOVER);
     KillTimer(d.hwnd, T_PLAY);
     let path = d.hover.path.take();
@@ -237,7 +245,7 @@ unsafe fn drop_previews() {
 }
 
 unsafe fn on_hover_timer() {
-    let d = dash();
+    let mut d = dash();
     KillTimer(d.hwnd, T_HOVER);
     let Some(path) = d.hover.path.clone() else { return };
     if item_under_cursor().as_ref() != Some(&path) {
@@ -260,7 +268,7 @@ unsafe fn on_hover_timer() {
 unsafe fn on_preview(lp: LPARAM) {
     const BUDGET: usize = 96 << 20;
     let (path, preview) = *Box::from_raw(lp as *mut (String, Option<Preview>));
-    let d = dash();
+    let mut d = dash();
     d.hover.pending.retain(|p| *p != path);
     let Some(p) = preview.filter(|p| p.frames.len() > 1 && p.frames[0].len() == d.tw * d.th) else { return };
     let frame_bytes = d.tw * d.th * 4;
@@ -276,7 +284,7 @@ unsafe fn on_preview(lp: LPARAM) {
 }
 
 unsafe fn start_play() {
-    let d = dash();
+    let mut d = dash();
     d.hover.playing = true;
     d.hover.frame = 0;
     show_frame();
@@ -296,7 +304,7 @@ unsafe fn show_frame() {
 }
 
 unsafe fn on_play_timer() {
-    let d = dash();
+    let mut d = dash();
     if item_under_cursor() != d.hover.path {
         stop_preview();
         return;
@@ -305,15 +313,17 @@ unsafe fn on_play_timer() {
     show_frame();
 }
 
-unsafe fn apply_thumb_size(d: &mut Dash) {
+unsafe fn apply_thumb_size() {
+    let mut d = dash();
     let (w, h) = THUMB_SIZES[d.zoom];
-    let s = |v: f32| (v * d.scale) as i32;
+    let scale = d.scale;
+    let s = |v: f32| (v * scale) as i32;
     (d.tw, d.th) = (s(w) as usize, s(h) as usize);
     SendMessageW(d.list, LVM_SETICONSPACING, 0, ((d.th as isize + s(60.0) as isize) << 16) | (d.tw as isize + s(28.0) as isize));
 }
 
 pub(crate) unsafe fn dash_wheel(delta: i16) {
-    let d = dash();
+    let mut d = dash();
     d.wheel += delta as i32;
     let steps = d.wheel / 120;
     if steps != 0 {
@@ -323,7 +333,7 @@ pub(crate) unsafe fn dash_wheel(delta: i16) {
 }
 
 unsafe fn set_zoom(zoom: usize) {
-    let d = dash();
+    let mut d = dash();
     if zoom == d.zoom {
         return;
     }
@@ -332,12 +342,13 @@ unsafe fn set_zoom(zoom: usize) {
     cancel_thumbs();
     let (ow, oh) = (d.tw, d.th);
     d.zoom = zoom;
-    apply_thumb_size(d);
+    apply_thumb_size();
+    let (tw, th) = (d.tw, d.th);
     for t in &mut d.items {
-        match cached_thumb(&t.path, d.tw, d.th) {
+        match cached_thumb(&t.path, tw, th) {
             Some(c) => *t = c,
             None => {
-                t.px = rescale(&t.px, ow, oh, d.tw, d.th);
+                t.px = rescale(&t.px, ow, oh, tw, th);
                 t.ready = false;
             }
         }
@@ -379,7 +390,7 @@ fn is_open(path: &str) -> bool {
 pub(crate) fn show_dash() {
     refresh_dash();
     unsafe {
-        let d = dash();
+        let mut d = dash();
         if mem::take(&mut d.start_max) {
             ShowWindow(d.hwnd, SW_SHOWMAXIMIZED);
         } else {
@@ -396,7 +407,7 @@ pub(crate) fn show_dash() {
 pub(crate) fn show_dash_minimized() {
     refresh_dash();
     unsafe {
-        let d = dash();
+        let mut d = dash();
         let mut wp: WINDOWPLACEMENT = mem::zeroed();
         wp.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
         GetWindowPlacement(d.hwnd, &mut wp);
@@ -658,13 +669,13 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
             0
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_MIN => {
-            for p in overlays().clone() {
+            for p in overlays().to_vec() {
                 minimize(&mut *p);
             }
             0
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_RESTORE => {
-            for p in overlays().clone() {
+            for p in overlays().to_vec() {
                 show_overlay(&mut *p);
             }
             0
@@ -824,14 +835,14 @@ unsafe fn set_sort(hwnd: HWND, wp: WPARAM) {
 }
 
 unsafe fn toggle_auto_update(hwnd: HWND) {
-    let d = dash();
+    let mut d = dash();
     d.upd.auto = !d.upd.auto;
     CheckMenuItem(GetMenu(hwnd), IDC_AUTOUPD as u32, MF_BYCOMMAND | if d.upd.auto { MF_CHECKED } else { MF_UNCHECKED });
     write_settings(saved_opacity());
 }
 
 unsafe fn toggle_restore(hwnd: HWND) {
-    let d = dash();
+    let mut d = dash();
     d.restore = !d.restore;
     CheckMenuItem(GetMenu(hwnd), IDC_RESTORE as u32, MF_BYCOMMAND | if d.restore { MF_CHECKED } else { MF_UNCHECKED });
     write_settings(saved_opacity()); // remember the choice
@@ -935,7 +946,7 @@ unsafe fn on_list_notify(hwnd: HWND, lp: LPARAM) {
 
 unsafe fn on_thumb(lp: LPARAM) {
     let (path, thumb) = *Box::from_raw(lp as *mut (String, Option<Thumb>));
-    let d = dash();
+    let mut d = dash();
     let Some(i) = d.items.iter().position(|t| t.path == path) else { return }; // removed meanwhile
     match thumb {
         Some(t) if t.px.len() != d.tw * d.th => {} // built before a size change
@@ -966,7 +977,7 @@ pub(crate) fn system_language() -> usize {
 
 /// Switches the language on the fly: the menu bar is rebuilt, the other texts follow when they next appear.
 pub(crate) unsafe fn set_language(hwnd: HWND, pref: Option<usize>) {
-    let d = dash();
+    let mut d = dash();
     d.lang = pref;
     lang::set(pref.unwrap_or_else(system_language));
     let old = GetMenu(hwnd);
@@ -1115,7 +1126,7 @@ pub(crate) unsafe fn create_dash(hinst: HINSTANCE, class: &[u16]) {
         hwnd, list, sort, restore, lang: pref, upd, hotkeys, empty, scale, tw: 0, th: 0, items: Vec::new(), loading: Vec::new(),
         place, start_max, zoom, wheel: 0, hover: Hover::default(),
     };
-    apply_thumb_size(dash());
+    apply_thumb_size();
     apply_dash_theme();
     prune_thumb_cache();
     DragAcceptFiles(hwnd, 1);
@@ -1137,7 +1148,7 @@ pub(crate) fn starts_minimized() -> bool {
 }
 
 pub(crate) unsafe fn remember_dash_place() {
-    let d = dash();
+    let mut d = dash();
     if d.hwnd.is_null() || IsWindowVisible(d.hwnd) == 0 {
         return;
     }
@@ -1174,7 +1185,7 @@ unsafe fn apply_dash_theme() {
 unsafe fn reapply_theme(hwnd: HWND) {
     theme::apply_app();
     apply_dash_theme();
-    let d = dash();
+    let mut d = dash();
     let old = GetMenu(hwnd);
     SetMenu(hwnd, null_mut());
     DestroyMenu(old);

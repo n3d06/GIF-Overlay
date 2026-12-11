@@ -17,15 +17,15 @@ pub(crate) const LIGHT: u8 = 1;
 pub(crate) const DARK: u8 = 2;
 
 /// The saved choice (settings.json "Theme").
-static PREF: UiCell<u8> = UiCell::new(AUTO);
+static PREF: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(AUTO); // read by thumbnail workers too
 static BRUSH: UiCell<HBRUSH> = UiCell::new(null_mut());
 
 pub(crate) fn pref() -> u8 {
-    *PREF.get()
+    PREF.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(crate) fn set_pref(v: u8) {
-    *PREF.get() = v;
+    PREF.store(v, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub(crate) fn name(v: u8) -> &'static str {
@@ -91,7 +91,7 @@ pub(crate) fn pixel(c: u32) -> u32 {
 
 /// A brush in the window color, kept until the theme changes.
 pub(crate) fn bg_brush() -> HBRUSH {
-    let b = BRUSH.get();
+    let mut b = BRUSH.get();
     if b.is_null() {
         *b = unsafe { CreateSolidBrush(window_bg()) };
     }
@@ -101,7 +101,7 @@ pub(crate) fn bg_brush() -> HBRUSH {
 /// Tells Windows which mode the app is in, so popup menus and scrollbars match, and drops the
 /// cached brush. Call at start and whenever the theme changes.
 pub(crate) unsafe fn apply_app() {
-    let b = BRUSH.get();
+    let mut b = BRUSH.get();
     if !b.is_null() {
         DeleteObject(*b);
         *b = null_mut();

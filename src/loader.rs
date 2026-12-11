@@ -24,7 +24,7 @@ pub(crate) fn start_load(path: &str, target: HWND) {
 
 pub(crate) fn start_load_with(path: &str, target: HWND, state: Option<Saved>) {
     let path = abs_path(path);
-    let d = dash();
+    let mut d = dash();
     if d.loading.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
         return; // the same file is already on its way
     }
@@ -54,7 +54,7 @@ pub(crate) fn start_load_with(path: &str, target: HWND, state: Option<Saved>) {
 
 /// Back on the UI thread: shows the decoded image, or reports the error.
 pub(crate) unsafe fn finish_load(l: Loaded) {
-    let d = dash();
+    let mut d = dash();
     d.loading.retain(|p| !p.eq_ignore_ascii_case(&l.path));
     if d.loading.is_empty() {
         SetWindowTextW(d.hwnd, wide("GIF Overlay").as_ptr());

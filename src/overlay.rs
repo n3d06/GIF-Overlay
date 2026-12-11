@@ -41,7 +41,7 @@ pub(crate) enum Zone {
 // The UI is single threaded; this list only tells us how many overlays are open.
 pub(crate) static OVERLAYS: UiCell<Vec<*mut App>> = UiCell::new(Vec::new());
 
-pub(crate) fn overlays() -> &'static mut Vec<*mut App> {
+pub(crate) fn overlays() -> UiRef<Vec<*mut App>> {
     OVERLAYS.get()
 }
 
@@ -234,7 +234,7 @@ pub(crate) static HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 pub(crate) fn toggle_all() {
     use std::sync::atomic::Ordering::Relaxed;
     let hide = !HIDDEN.load(Relaxed) && !overlays().is_empty();
-    for &p in overlays().iter() {
+    for p in overlays().to_vec() {
         unsafe { ShowWindow((*p).hwnd, if hide { SW_HIDE } else { SW_SHOWNA }) };
     }
     HIDDEN.store(hide, Relaxed);
@@ -243,7 +243,7 @@ pub(crate) fn toggle_all() {
 /// Ctrl+Alt+L anywhere: locks every window, or unlocks them all when none is unlocked.
 pub(crate) fn toggle_lock_all() {
     let lock = overlays().iter().any(|&p| unsafe { !(*p).locked });
-    for &p in overlays().iter() {
+    for p in overlays().to_vec() {
         let a = unsafe { &mut *p };
         if a.locked != lock {
             a.locked = lock;
@@ -652,7 +652,7 @@ unsafe fn on_button_down(a: &mut App, hwnd: HWND, lp: LPARAM) {
     let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
     let zone = zone_at(a, x, y);
     let now = (GetMessageTime() as u32, x, y, hwnd as usize);
-    let prev = mem::replace(LAST_DOWN.get(), now);
+    let prev = mem::replace(&mut *LAST_DOWN.get(), now);
     if zone == Zone::None && prev.3 == now.3
         && is_double_click((prev.0, prev.1, prev.2), (now.0, now.1, now.2), GetDoubleClickTime(), GetSystemMetrics(SM_CXDOUBLECLK))
     {
