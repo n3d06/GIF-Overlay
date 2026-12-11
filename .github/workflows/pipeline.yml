@@ -16,6 +16,11 @@ on:
         description: 'Release notes in Markdown, shown above the generated changelog'
         required: false
         type: string
+      beta:
+        description: 'Beta: tag vX.Y.Z-beta.N, publish as a pre-release (not the latest release, no update notice)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,10 +59,13 @@ jobs:
         shell: bash
         env:
           BUMP: ${{ inputs.bump }}
+          BETA: ${{ inputs.beta }}
         run: |
-          latest=$(git describe --tags --abbrev=0 2>/dev/null || echo v1.0.0)
+          last=$(git describe --tags --abbrev=0 2>/dev/null || echo v1.0.0)
+          if [ -z "$(git log "$last..HEAD" --format=%s)" ]; then echo "Nothing new since $last, no release."; exit 0; fi
+          # the version is counted from the last stable release, so betas lead up to it
+          latest=$(git describe --tags --abbrev=0 --exclude '*-*' 2>/dev/null || echo v1.0.0)
           log=$(git log "$latest..HEAD" --format='%s%n%b')
-          if [ -z "$log" ]; then echo "Nothing new since $latest, no release."; exit 0; fi
           if [ "$BUMP" = auto ] || [ -z "$BUMP" ]; then
             if grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE' <<< "$log"; then BUMP=major
             elif grep -qE '^feat(\([^)]*\))?:' <<< "$log"; then BUMP=minor
@@ -70,6 +78,10 @@ jobs:
             *) patch=$((patch + 1)) ;;
           esac
           tag="v$major.$minor.$patch"
+          if [ "$BETA" = true ]; then
+            n=$(git tag -l "$tag-beta.*" | wc -l)
+            tag="$tag-beta.$((n + 1))"
+          fi
           echo "$latest -> $tag ($BUMP)"
           git tag "$tag"
           git push origin "$tag"
@@ -124,9 +136,11 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ needs.create-tag.outputs.new_tag }}
-          name: Release ${{ needs.create-tag.outputs.new_tag }}
+          name: ${{ inputs.beta && 'Beta' || 'Release' }} ${{ needs.create-tag.outputs.new_tag }}
           body: ${{ inputs.release_notes }}
           generate_release_notes: true
+          prerelease: ${{ inputs.beta }}
+          make_latest: ${{ !inputs.beta }}
           files: |
             dist/GIF-Overlay-Portable.zip
             dist/GIF-Overlay-Setup-x64.exe
@@ -136,6 +150,7 @@ jobs:
       # default download. Retry until the copy has arrived. Never fails the release: if it does not
       # work, tick the default by hand (Files > i on the Setup > Default Download).
       - name: Make the new Setup the default download on SourceForge
+        if: ${{ !inputs.beta }}
         continue-on-error: true
         shell: bash
         env:
