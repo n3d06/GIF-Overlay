@@ -96,13 +96,16 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Stamp version
         shell: bash
+        env:
+          TAG: ${{ needs.create-tag.outputs.new_tag }}
         run: |
-          tag="${{ needs.create-tag.outputs.new_tag }}"
-          ver="${tag#v}"
+          ver="${TAG#v}"
           # first match is the [package] version
           sed -i "0,/^version = \".*\"/s//version = \"$ver\"/" Cargo.toml
           sed -i "s/^#define MyAppVersion \".*\"/#define MyAppVersion \"$ver\"/" setup_script.iss
