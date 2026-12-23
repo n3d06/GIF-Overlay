@@ -148,6 +148,8 @@ fn decode_webp(path: &str, max: usize) -> Result<Decoded, String> {
     if !dec.is_animated() {
         return Err("still image".into());
     }
+    // without a background the crate never clears a frame marked for it, and old frames show through
+    dec.set_background_color([0; 4]).map_err(e)?;
     let (w, h) = dec.dimensions();
     let (w, h) = (w as usize, h as usize);
     let max = frame_cap(w, h, max)?;
@@ -381,10 +383,9 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 
-    /// Two-frame animated WebP built by hand around two lossless stills: red then blue, 2x2. Delay 50ms,
-    /// then 5ms which reads as 100ms.
-    #[test]
-    fn webp_animation_frames_and_delays() {
+    /// Writes an animated WebP by hand around lossless 2x2 stills. Each frame: x (even), colour, ms, flags
+    /// (1 = clear this frame before the next one).
+    fn write_webp(name: &str, canvas_w: u32, frames: &[(u32, [u8; 4], u32, u8)]) -> std::path::PathBuf {
         let le24 = |n: u32| n.to_le_bytes()[..3].to_vec();
         let chunk = |tag: &[u8; 4], body: &[u8]| {
             let mut c = [&tag[..], &(body.len() as u32).to_le_bytes()[..], body].concat();
@@ -397,25 +398,48 @@ mod tests {
             assert_eq!(&out[12..16], b"VP8L");
             out[12..].to_vec() // the VP8L chunk, header included
         };
-        let anmf = |rgba: [u8; 4], ms: u32| chunk(b"ANMF", &[le24(0), le24(0), le24(1), le24(1), le24(ms), vec![0], still(rgba)].concat());
-        let body = [
+        let mut body = [
             b"WEBP".to_vec(),
-            chunk(b"VP8X", &[vec![0x12, 0, 0, 0], le24(1), le24(1)].concat()), // animation + alpha, canvas 2x2
+            chunk(b"VP8X", &[vec![0x12, 0, 0, 0], le24(canvas_w - 1), le24(1)].concat()), // animation + alpha
             chunk(b"ANIM", &[0; 6]),
-            anmf([255, 0, 0, 255], 50),
-            anmf([0, 0, 255, 255], 5),
         ]
         .concat();
-        let path = std::env::temp_dir().join("gif_overlay_test.webp");
+        for &(x, rgba, ms, flags) in frames {
+            body.extend(chunk(b"ANMF", &[le24(x / 2), le24(0), le24(1), le24(1), le24(ms), vec![flags], still(rgba)].concat()));
+        }
+        let path = std::env::temp_dir().join(name);
         fs::write(&path, [b"RIFF".to_vec(), (body.len() as u32).to_le_bytes().to_vec(), body].concat()).unwrap();
+        path
+    }
+
+    // the crate's alpha blend may land one off (254 for 255), so compare each channel with a margin of 1
+    fn near(p: u32, want: u32) -> bool {
+        (0..4).all(|i| ((p >> (i * 8)) & 0xFF).abs_diff((want >> (i * 8)) & 0xFF) <= 1)
+    }
+
+    /// Red then blue, 2x2. Delay 50ms, then 5ms which reads as 100ms.
+    #[test]
+    fn webp_animation_frames_and_delays() {
+        let path = write_webp("gif_overlay_test.webp", 2, &[(0, [255, 0, 0, 255], 50, 0), (0, [0, 0, 255, 255], 5, 0)]);
         let (gw, gh, frames, delays) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
         assert_eq!((gw, gh, frames.len(), delays), (2, 2, 2, vec![50, 100]));
         assert_eq!(anim_info(path.to_str().unwrap()), (2, 150));
-        // the crate's alpha blend may land one off (254 for 255), so compare each channel with a margin of 1
-        let near = |p: u32, want: u32| (0..4).all(|i| ((p >> (i * 8)) & 0xFF).abs_diff((want >> (i * 8)) & 0xFF) <= 1);
         assert!(near(frames[0][0], 0xFFFF_0000), "{:08x}", frames[0][0]);
         assert!(near(frames[1][0], 0xFF00_00FF), "{:08x}", frames[1][0]);
         let _ = fs::remove_file(path);
+    }
+
+    /// A frame marked "clear" must be gone from the next one (it stayed as a ghost); an unmarked one stays.
+    #[test]
+    fn webp_clears_disposed_frames() {
+        let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+        for (flags, left) in [(1, 0), (0, 0xFFFF_0000)] {
+            let path = write_webp(&format!("gif_overlay_test_dispose{flags}.webp"), 4, &[(0, red, 50, flags), (2, blue, 50, 0)]);
+            let (_, _, frames, _) = decode(path.to_str().unwrap(), usize::MAX).unwrap();
+            assert!(near(frames[0][0], 0xFFFF_0000) && frames[0][2] == 0, "flags {flags}: {:08x?}", frames[0]);
+            assert!(near(frames[1][0], left) && near(frames[1][2], 0xFF00_00FF), "flags {flags}: {:08x?}", frames[1]);
+            let _ = fs::remove_file(path);
+        }
     }
 
     #[test]
