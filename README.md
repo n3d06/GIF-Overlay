@@ -3,12 +3,15 @@
 
 **GIF Overlay** is a lightweight, high-performance GIF and static image (PNG, JPG, BMP, TIFF, WebP) viewer for Windows, built with **Rust** and the native Win32 API. It focuses on minimalism, efficiency, and a premium aesthetic, allowing you to pin images on top of other windows with a unique translucency effect.
 
-## 🎬 Demo Video
-
-[▶ Watch the demo video](https://github.com/user-attachments/assets/86e83e9f-0311-4c02-abf9-e0740fbb4a06)
 
 
-## ✨ Key Features
+
+https://github.com/user-attachments/assets/68aff94f-4314-4dee-8438-65d5e4c0dca8
+
+
+
+
+##  Key Features
 
 - **Native Rust + Win32:** A tiny (under 1 MB) single exe, no runtime required.
 - **Single Instance:** Launching the exe again (or "Open With" on another file) reuses the running app: it brings the dashboard to the front, or opens the file in a new window.
@@ -36,7 +39,7 @@
 - **High DPI Support:** Crisp rendering on all displays (4K, high-scale laptops).
 - **Settings Persistence:** Remembers window opacity and lock state; the dashboard remembers your recent images.
 
-## 🚀 How to Use
+##  How to Use
 
 ### Installation
 
@@ -60,7 +63,7 @@
 - **Keys:** `Esc` close, `Shift` + mouse wheel opacity, `Space` pause, `Left` / `Right` previous / next frame, `-` / `+` GIF speed (0.25x to 4x, also in the right-click menu), hover an animation for the frame counter and progress bar, `Up` / `Down` opacity, `Ctrl+C` copy the image, `Ctrl+V` paste, `Ctrl+O` add images, `0` fit to screen, `1` show at 100% (a double-click on the image switches between the two), `Ctrl+Shift+C` copy the file itself (a GIF keeps moving when pasted into a chat), `Ctrl+Shift+T` reopen the window you closed last.
 - **Dashboard:** Ctrl+click, Shift+click or `Ctrl+A` selects several thumbnails; `Enter` opens them (up to 10), `Delete` removes them, `Ctrl+C` copies the files (and their paths as text). Right-click a thumbnail - Open, Show in folder, Copy file, Copy path, Remove; on empty space - Add image, Paste.
 
-## 🛠 Development
+##  Development
 
 To build from source:
 
@@ -85,7 +88,7 @@ To build from source:
 | `web/` | the project page (GitHub Pages) |
 | `docs/` | demo files |
 
-## 🔒 Privacy policy
+##  Privacy policy
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, with these exceptions:
 - **Update check:** on start it asks the GitHub API (`api.github.com`) for the latest release. It is on by default and can be turned off in the **Help** menu.
@@ -93,7 +96,7 @@ This program will not transfer any information to other networked systems unless
 
 No personal data, usage data or telemetry is collected.
 
-## 📜 License
+##  License
 Released under the MIT License. Feel free to use and customize!
 
 ---
