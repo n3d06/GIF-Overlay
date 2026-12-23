@@ -23,6 +23,7 @@ pub(crate) struct App {
     pub(crate) path: String, // absolute path of the image shown (lets the dashboard mark / reuse open windows)
     pub(crate) restore: Option<(i32, i32, i32, i32)>, // x, y, w, h before "maximize"
     pub(crate) speed: usize, // index into SPEEDS
+    pub(crate) last_fg: HWND, // while locked: the window in front before this one
 }
 
 /// Resize handles: the corner keeps the aspect ratio, the edges change one axis only.
@@ -282,6 +283,7 @@ pub(crate) fn create_overlay(path: &str, d: Decoded, state: Option<&Saved>) {
             path: String::new(),
             restore: None,
             speed: SPEED_NORMAL,
+            last_fg: null_mut(),
         }));
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_APPWINDOW,
@@ -364,11 +366,11 @@ pub(crate) fn rotate(mut a: AppRef, dir: u8) {
 }
 
 /// A locked window is click-through (WS_EX_TRANSPARENT), so it never gets in the way. Since it then
-/// receives no mouse input, a timer lets the user poke through the lock by holding Ctrl over it,
-/// and click to unlock (the right-click menu works too).
-pub(crate) fn apply_lock(a: AppRef) {
+/// receives no mouse input, switching to it (Alt+Tab, the taskbar) unlocks it: see `on_activate`.
+pub(crate) fn apply_lock(mut a: AppRef) {
     unsafe {
         if a.locked {
+            a.last_fg = null_mut();
             SetTimer(a.hwnd, T_LOCK, 80, None);
         } else {
             KillTimer(a.hwnd, T_LOCK);
@@ -385,13 +387,32 @@ pub(crate) unsafe fn set_click_through(hwnd: HWND, on: bool) {
     }
 }
 
-/// Timer tick of a locked window: interactive only while Ctrl is held with the cursor over it.
-pub(crate) unsafe fn lock_tick(a: AppRef) {
-    let (mut pt, mut r) = (POINT { x: 0, y: 0 }, mem::zeroed::<RECT>());
-    GetCursorPos(&mut pt);
-    GetWindowRect(a.hwnd, &mut r);
-    let poke = GetAsyncKeyState(VK_CONTROL as i32) < 0 && PtInRect(&r, pt) != 0;
-    set_click_through(a.hwnd, !poke);
+/// Timer tick of a locked window: remembers which window is in front, for `on_activate`.
+pub(crate) unsafe fn lock_tick(mut a: AppRef) {
+    let fg = GetForegroundWindow();
+    if !fg.is_null() && fg != a.hwnd {
+        a.last_fg = fg;
+    }
+}
+
+/// Did the user switch away from `prev`? Windows also activates the next window by itself when the
+/// one in front is closed, hidden or minimized; that must not unlock anything.
+pub(crate) unsafe fn switched_from(prev: HWND) -> bool {
+    if prev.is_null() {
+        return false;
+    }
+    // the Alt+Tab / Task View windows hide themselves before the chosen window is activated
+    let mut buf = [0u16; 64];
+    let n = GetClassNameW(prev, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    matches!(class.as_str(), "XamlExplorerHostIslandWindow" | "MultitaskingViewFrame" | "TaskSwitcherWnd" | "ForegroundStaging")
+        || (IsWindowVisible(prev) != 0 && IsIconic(prev) == 0)
+}
+
+unsafe fn on_activate(a: AppRef) {
+    if a.locked && switched_from(a.last_fg) {
+        command(a, ID_LOCK);
+    }
 }
 
 pub(crate) fn command(mut a: AppRef, id: usize) {
@@ -521,13 +542,13 @@ pub(crate) fn context_menu(hwnd: HWND) {
         add(settings, MF_POPUP, opac as usize, "Opacity");
         add(settings, MF_POPUP, xform as usize, "Transform");
         add(settings, MF_SEPARATOR, 0, "");
-        add(settings, MF_STRING, ID_RESET, "Reset to Default");
+        add(settings, MF_STRING, ID_RESET, "Reset");
 
-        add(menu, MF_STRING | check(locked), ID_LOCK, "Lock Window (Ctrl+click to unlock)");
+        add(menu, MF_STRING | check(locked), ID_LOCK, "Lock (Alt+Tab to unlock)");
         add(menu, MF_SEPARATOR, 0, "");
         add(menu, MF_STRING, ID_HISTORY, "Dashboard");
-        add(menu, MF_STRING, ID_OPEN, "Replace this image...");
-        add(menu, MF_STRING, ID_PASTE, "Paste image or link\tCtrl+V");
+        add(menu, MF_STRING, ID_OPEN, "Replace");
+        add(menu, MF_STRING, ID_PASTE, "Paste\tCtrl+V");
         add(menu, MF_STRING, ID_COPY, "Copy image\tCtrl+C");
         add(menu, MF_STRING, ID_COPY_FILE, "Copy file");
         add(menu, MF_STRING, ID_FOLDER, "Show in folder");
@@ -543,8 +564,8 @@ pub(crate) fn context_menu(hwnd: HWND) {
             add(menu, MF_POPUP, spd as usize, "Speed\t- / +");
         }
         add(menu, MF_SEPARATOR, 0, "");
-        add(menu, MF_STRING, ID_EXIT, "Close window\tEsc");
-        add(menu, MF_STRING, ID_QUIT, "Quit GIF Overlay");
+        add(menu, MF_STRING, ID_EXIT, "Close\tEsc");
+        add(menu, MF_STRING, ID_QUIT, "Quit");
 
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
@@ -568,6 +589,12 @@ pub(crate) unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPAR
     // messages sent while the window is being created / after it is destroyed have no App yet
     let Some(mut a) = app_of(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
     match msg {
+        WM_ACTIVATE => {
+            if wp & 0xFFFF == WA_ACTIVE as usize {
+                on_activate(a);
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_LBUTTONDOWN => {
             on_button_down(a, hwnd, lp);
             0
@@ -647,11 +674,6 @@ pub(crate) unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPAR
 }
 
 unsafe fn on_button_down(mut a: AppRef, hwnd: HWND, lp: LPARAM) {
-    if a.locked {
-        // only reachable while Ctrl is held over a locked window (see lock_tick)
-        command(a, ID_LOCK);
-        return;
-    }
     let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
     let zone = zone_at(&a, x, y);
     let now = (GetMessageTime() as u32, x, y, hwnd as usize);
@@ -793,7 +815,7 @@ unsafe fn on_destroy(a: AppRef, hwnd: HWND) {
     overlays().retain(|&q| q != p);
     sync_hotkeys(); // the last window gives Ctrl+Alt+G / L back to the other apps
     if !a.path.is_empty() && !a.frames.is_empty() {
-        remember_closed(&a.path, saved_of(&a)); // for "Reopen closed window"
+        remember_closed(&a.path, saved_of(&a)); // for "Reopen closed"
     }
     save_session();
     drop(Box::from_raw(p));

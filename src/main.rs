@@ -208,7 +208,7 @@ fn main() {
                 reopen_closed();
                 continue;
             }
-            // Ctrl+O: add images (like File > Add image)
+            // Ctrl+O: add images (like File > Open)
             if msg.message == WM_KEYDOWN && msg.wParam == 0x4F && msg.lParam & (1 << 30) == 0 && GetAsyncKeyState(VK_CONTROL as i32) < 0 {
                 for p in open_dialog(msg.hwnd, true) {
                     open_gif(&p);
@@ -376,7 +376,7 @@ mod tests {
                 let mut a = App {
                     hwnd, frames: vec![vec![0xFF00_0000; w * h]; 2], delays: vec![100; 2], gw: w, gh: h, cur: 0, paused: false,
                     rot: 0, flip_h: false, flip_v: false, w: w as i32, h: h as i32, opacity: 100, locked, hover: true,
-                    hot: Zone::Close, drag: None, path: String::new(), restore: maximized.then_some((0, 0, 100, 100)), speed: SPEED_NORMAL,
+                    hot: Zone::Close, drag: None, path: String::new(), restore: maximized.then_some((0, 0, 100, 100)), speed: SPEED_NORMAL, last_fg: null_mut(),
                 };
                 render(unsafe { UiRef::from_ptr(&mut a) }); // a panic here takes the whole app down
             }

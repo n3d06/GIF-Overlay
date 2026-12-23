@@ -4,7 +4,7 @@ use crate::*;
 
 pub(crate) const ISSUES_URL: &str = "https://github.com/n3d06/GIF-Overlay/issues";
 
-pub(crate) const EMPTY_TEXT: &str = "No history yet\r\nUse File > Add image or drop an image here.";
+pub(crate) const EMPTY_TEXT: &str = "No history yet\r\nUse File > Open or drop an image here.";
 
 pub(crate) const SORT_RECENT: u8 = 0;
 
@@ -518,8 +518,8 @@ pub(crate) fn context_menu_dash(hwnd: HWND, lp: LPARAM) {
             add(MF_STRING, IDM_REMOVE, "Remove from history");
             SetMenuDefaultItem(menu, IDM_OPEN as u32, 0); // double-click action in bold
         } else {
-            add(MF_STRING, IDM_ADD, "Add image");
-            add(MF_STRING, IDM_PASTE, "Paste image or link\tCtrl+V");
+            add(MF_STRING, IDM_ADD, "Open\tCtrl+O");
+            add(MF_STRING, IDM_PASTE, "Paste\tCtrl+V");
         }
         // the list can be refreshed while the menu is open, so the paths were taken before it, not the indexes
         let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, null());
@@ -676,7 +676,12 @@ pub(crate) unsafe extern "system" fn dash_proc(hwnd: HWND, msg: u32, wp: WPARAM,
         }
         WM_COMMAND if wp & 0xFFFF == IDC_WIN_RESTORE => {
             for p in overlays().to_vec() {
-                show_overlay(UiRef::from_ptr(p));
+                let a = UiRef::from_ptr(p);
+                if a.locked {
+                    ShowWindow(a.hwnd, SW_SHOWNOACTIVATE); // activating it would unlock it
+                } else {
+                    show_overlay(a);
+                }
             }
             0
         }
@@ -786,12 +791,12 @@ unsafe fn show_how_to(hwnd: HWND) {
     // one translated line per entry; "" is a blank line between the sections
     const LINES: [&str; 24] = [
         "OPEN AN IMAGE",
-        "\u{2022} Use File > Add image, drop a file here, or double-click a thumbnail.",
+        "\u{2022} Use File > Open, drop a file here, or double-click a thumbnail.",
         "\u{2022} Rest the mouse on a thumbnail to play it and see its details. Ctrl + mouse wheel changes the thumbnail size.",
         "\u{2022} Ctrl+V pastes a screenshot, a copied file, or an image link (http / https).",
         "\u{2022} Right-click a thumbnail: Open, Show in folder, Copy file (Ctrl+C), Copy path, Remove (Delete).",
         "\u{2022} Ctrl+click or Shift+click selects several thumbnails (Ctrl+A selects all). Enter opens them, Delete removes them, Ctrl+C copies the files.",
-        "\u{2022} Right-click an empty spot for Add image and Paste.",
+        "\u{2022} Right-click an empty spot for Open and Paste.",
         "",
         "ON AN IMAGE",
         "\u{2022} Drag the image to move it. Hover it to show the buttons at the top right: minimize, maximize and close.",
@@ -804,7 +809,7 @@ unsafe fn show_how_to(hwnd: HWND) {
         "",
         "LOCK WINDOW",
         "\u{2022} A locked image is click-through, so it never gets in the way.",
-        "\u{2022} To unlock it, hold Ctrl and click the image.",
+        "\u{2022} To unlock it, switch to its window with Alt+Tab.",
         "\u{2022} Ctrl+Alt+L locks or unlocks every window at once, from any app.",
         "",
         "FOUND A PROBLEM?",
@@ -874,16 +879,16 @@ unsafe fn fill_window_menu(wp: WPARAM) {
     let on = if names.is_empty() { MF_GRAYED } else { 0 };
     // the two shortcuts are only shown while they work (Global shortcuts, at the end)
     let keys = |s: String| if dash().hotkeys { s } else { s.split('\t').next().unwrap_or_default().to_string() };
-    AppendMenuW(m, MF_STRING | on, IDC_WIN_TOGGLE, wide(&keys(tr("Hide / show all windows	Ctrl+Alt+G"))).as_ptr());
-    AppendMenuW(m, MF_STRING | on, IDC_WIN_LOCK, wide(&keys(tr("Lock / unlock all windows\tCtrl+Alt+L"))).as_ptr());
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_TOGGLE, wide(&keys(tr("Hide / show all\tCtrl+Alt+G"))).as_ptr());
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_LOCK, wide(&keys(tr("Lock / unlock all\tCtrl+Alt+L"))).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_MIN, wide(&tr("Minimize all")).as_ptr());
     AppendMenuW(m, MF_STRING | on, IDC_WIN_RESTORE, wide(&tr("Restore all")).as_ptr());
-    AppendMenuW(m, MF_STRING | on, IDC_WIN_CLOSE, wide(&tr("Close all windows")).as_ptr());
+    AppendMenuW(m, MF_STRING | on, IDC_WIN_CLOSE, wide(&tr("Close all")).as_ptr());
     let reopen = if CLOSED.get().is_empty() { MF_GRAYED } else { 0 };
-    AppendMenuW(m, MF_STRING | reopen, IDC_WIN_REOPEN, wide(&tr("Reopen closed window\tCtrl+Shift+T")).as_ptr());
+    AppendMenuW(m, MF_STRING | reopen, IDC_WIN_REOPEN, wide(&tr("Reopen closed\tCtrl+Shift+T")).as_ptr());
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     let global = if dash().hotkeys { MF_CHECKED } else { 0 };
-    AppendMenuW(m, MF_STRING | global, IDC_WIN_HOTKEYS, wide(&tr("Global shortcuts (Ctrl+Alt+G, Ctrl+Alt+L)")).as_ptr());
+    AppendMenuW(m, MF_STRING | global, IDC_WIN_HOTKEYS, wide(&tr("Global shortcuts")).as_ptr());
 }
 
 /// Ctrl+Alt+G and Ctrl+Alt+L work from any app, and while they are registered no other app gets
@@ -1007,19 +1012,19 @@ pub(crate) unsafe fn build_menu(hwnd: HWND, m: &MenuState) {
     let add = |m: HMENU, flags: u32, id: usize, text: &str| {
         AppendMenuW(m, flags, id, wide(&tr(text)).as_ptr());
     };
-    add(file, MF_STRING, IDC_ADD, "Add image\tCtrl+O");
-    add(file, MF_STRING, IDC_PASTE, "Paste image or link\tCtrl+V");
+    add(file, MF_STRING, IDC_ADD, "Open\tCtrl+O");
+    add(file, MF_STRING, IDC_PASTE, "Paste\tCtrl+V");
     add(file, MF_SEPARATOR, 0, "");
     add(file, MF_STRING, IDC_CLEAR, "Clear history");
-    add(file, MF_STRING | if restore { MF_CHECKED } else { 0 }, IDC_RESTORE, "Reopen windows on start");
+    add(file, MF_STRING | if restore { MF_CHECKED } else { 0 }, IDC_RESTORE, "Reopen on start");
     add(file, MF_STRING | if autostart_on() { MF_CHECKED } else { 0 }, IDC_AUTOSTART, "Start with Windows");
     add(file, MF_SEPARATOR, 0, "");
-    add(file, MF_STRING, IDC_QUIT_APP, "Quit GIF Overlay");
-    add(view, MF_STRING, IDM_SORT_RECENT, "Sort by recently opened");
-    add(view, MF_STRING, IDM_SORT_RECENT + SORT_NAME as usize, "Sort by name (A\u{2013}Z)");
-    add(view, MF_STRING, IDM_SORT_RECENT + SORT_NAME_DESC as usize, "Sort by name (Z\u{2013}A)");
-    add(view, MF_STRING, IDM_SORT_RECENT + SORT_SIZE_DESC as usize, "Sort by size (largest first)");
-    add(view, MF_STRING, IDM_SORT_RECENT + SORT_SIZE_ASC as usize, "Sort by size (smallest first)");
+    add(file, MF_STRING, IDC_QUIT_APP, "Quit");
+    add(view, MF_STRING, IDM_SORT_RECENT, "Recently opened");
+    add(view, MF_STRING, IDM_SORT_RECENT + SORT_NAME as usize, "Name A\u{2013}Z");
+    add(view, MF_STRING, IDM_SORT_RECENT + SORT_NAME_DESC as usize, "Name Z\u{2013}A");
+    add(view, MF_STRING, IDM_SORT_RECENT + SORT_SIZE_DESC as usize, "Largest first");
+    add(view, MF_STRING, IDM_SORT_RECENT + SORT_SIZE_ASC as usize, "Smallest first");
     add(view, MF_SEPARATOR, 0, "");
     let langs = CreatePopupMenu();
     add(langs, MF_STRING, IDM_LANG_BASE, "System default");
@@ -1035,12 +1040,12 @@ pub(crate) unsafe fn build_menu(hwnd: HWND, m: &MenuState) {
     CheckMenuRadioItem(themes, IDM_THEME_BASE as u32, IDM_THEME_BASE as u32 + 2, (IDM_THEME_BASE + theme as usize) as u32, MF_BYCOMMAND);
     add(view, MF_POPUP, themes as usize, "Theme");
     add(help, MF_STRING, IDC_HOW_TO, "How to use");
-    add(help, MF_STRING, IDC_DEFAULT, "Set as default viewer");
+    add(help, MF_STRING, IDC_DEFAULT, "Set as default");
     add(help, MF_SEPARATOR, 0, "");
     add(help, MF_STRING, IDC_BUG, "Report a bug");
     add(help, MF_SEPARATOR, 0, "");
     add(help, MF_STRING, IDC_UPDATE, "Check for updates");
-    add(help, MF_STRING | if auto_update { MF_CHECKED } else { 0 }, IDC_AUTOUPD, "Check for updates automatically");
+    add(help, MF_STRING | if auto_update { MF_CHECKED } else { 0 }, IDC_AUTOUPD, "Check automatically");
     add(help, MF_STRING | MF_GRAYED, IDC_VERSION, &trf("Version {}", &[VERSION]));
     add(bar, MF_POPUP, file as usize, "File");
     add(bar, MF_POPUP, view as usize, "View");
