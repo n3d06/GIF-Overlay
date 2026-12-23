@@ -56,7 +56,7 @@ Root: HKCU; Subkey: "Software\Classes\.tiff\OpenWithProgids"; ValueType: string;
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif"; ValueType: string; ValueName: ""; ValueData: "GIF Image"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"
 Root: HKCU; Subkey: "Software\Classes\GIFOverlay.gif\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""
-; Written by the app itself (File > Start with Windows, Help > Set as default viewer): never created
+; Written by the app itself (File > Start with Windows, Help > Set as default): never created
 ; here, only removed with the app, so Windows is not left starting or listing a deleted exe.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "GIF Overlay"; Flags: dontcreatekey uninsdeletevalue
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: none; ValueName: "GIF Overlay"; Flags: dontcreatekey uninsdeletevalue

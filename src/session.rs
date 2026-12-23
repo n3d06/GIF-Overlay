@@ -72,7 +72,7 @@ pub(crate) unsafe fn saved_of(a: &App) -> Saved {
     Saved { x, y, w, h, opacity: a.opacity, locked: a.locked, rot: a.rot, flip_h: a.flip_h, flip_v: a.flip_v }
 }
 
-/// Windows the user closed, newest last, for Window > Reopen closed window (Ctrl+Shift+T).
+/// Windows the user closed, newest last, for Window > Reopen closed (Ctrl+Shift+T).
 pub(crate) static CLOSED: UiCell<Vec<(String, Saved)>> = UiCell::new(Vec::new());
 const CLOSED_MAX: usize = 10;
 

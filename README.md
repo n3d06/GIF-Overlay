@@ -12,12 +12,12 @@
 
 - **Native Rust + Win32:** A tiny (under 1 MB) single exe, no runtime required.
 - **Single Instance:** Launching the exe again (or "Open With" on another file) reuses the running app: it brings the dashboard to the front, or opens the file in a new window.
-- **History Dashboard:** Launching the app directly (with no windows to restore) opens a dashboard of the images you opened before (empty on first run). Double-click an item to open it in a new window (you can have several open at once), `Add image` or drag one or more files in (up to 10 at once) to add them, press Delete or right-click to remove it. "Open With" skips the dashboard.
-- **Hide / show everything:** `Ctrl+Alt+G` (works from any app) hides every image window and brings them back; also under Window > Hide / show all windows. `Ctrl+Alt+L` locks or unlocks every window at once. Both keys are taken only while an image is open; if another app needs them (Photoshop, a JetBrains IDE, Visual Studio), untick Window > Global shortcuts.
+- **History Dashboard:** Launching the app directly (with no windows to restore) opens a dashboard of the images you opened before (empty on first run). Double-click an item to open it in a new window (you can have several open at once), `File > Open` or drag one or more files in (up to 10 at once) to add them, press Delete or right-click to remove it. "Open With" skips the dashboard.
+- **Hide / show everything:** `Ctrl+Alt+G` (works from any app) hides every image window and brings them back; also under Window > Hide / show all. `Ctrl+Alt+L` locks or unlocks every window at once. Both keys are taken only while an image is open; if another app needs them (Photoshop, a JetBrains IDE, Visual Studio), untick Window > Global shortcuts.
 - **Languages:** English, Tiếng Việt, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Italiano, Português, Русский, Українська, Polski, Türkçe, Bahasa Indonesia, ไทย and हिन्दी. The app starts in the display language of Windows (English when it is not one of these); change it any time under View > Language. A text with no translation shows in English.
 - **Light / dark theme:** follows Windows (title bar, menu bar, list, thumbnails and both right-click menus); pick Light or Dark yourself under View > Theme. System dialogs (Open, message boxes) are drawn by Windows and keep its own look.
-- **Session restore:** the images that were open when you quit come back at the next start, each with its position, size, opacity, lock, rotation and flips (saved in `session.txt` next to the exe). When none were open, the dashboard opens instead. Turn it off with File > Reopen windows on start. File > Start with Windows launches the app quietly at login (windows come back, otherwise it waits in the taskbar).
-    - A File / View / Window / Help menu bar holds Add image, Paste, Clear history, Sort, the list of open images (with Minimize all, Restore all, Close all windows), How to use, Set as default viewer and Report a bug.
+- **Session restore:** the images that were open when you quit come back at the next start, each with its position, size, opacity, lock, rotation and flips (saved in `session.txt` next to the exe). When none were open, the dashboard opens instead. Turn it off with File > Reopen on start. File > Start with Windows launches the app quietly at login (windows come back, otherwise it waits in the taskbar).
+    - A File / View / Window / Help menu bar holds Open, Paste, Clear history, Sort, the list of open images (with Minimize all, Restore all, Close all), How to use, Set as default and Report a bug.
     - Help shows the current version and `Check for updates` compares it with the latest GitHub release when you click it. `Check for updates automatically` is on by default: the app asks GitHub at most once a day when it starts, and tells you only about a version you have not been told about yet. Untick it in the Help menu to stop all update requests. It never downloads or installs anything by itself.
     - Images that already have a window are marked with a green dot and "(open)"; opening one again brings its window to the front instead of duplicating it.
     - View menu: sort by recently opened, name (A–Z or Z–A) or file size (largest or smallest first); the choice is remembered.
@@ -49,16 +49,16 @@
 - **Move:** Left-click and drag the image (ensure window is unlocked).
 - **Resize:** Hover the image to show the handles. Drag the corner to scale (keeps the aspect ratio), the right edge to change only the width, the bottom edge to change only the height. `Ctrl + Mouse Wheel` and the presets in Settings also work.
 - **Context Menu (Right-Click):**
-    - **Lock Window:** Prevent accidental moving or resizing (click-through; Ctrl+click to unlock).
+    - **Lock:** Prevent accidental moving or resizing (click-through). Switch to its window (Alt+Tab or the taskbar) to unlock it.
     - **Dashboard:** Show the history dashboard to open a second (or third...) image in its own window. Every window has its own size, opacity, transforms and lock.
-    - **Replace this image...:** Swap the image in this window for another GIF, PNG, JPG, BMP, TIFF, WebP, APNG or AVIF file.
-    - **Paste image or link (Ctrl+V)**, **Copy image (Ctrl+C)** and **Show in folder.**
-    - **Settings:** Scale presets, Opacity, Transform (Rotate, Flip) and Reset to Default.
+    - **Replace:** Swap the image in this window for another GIF, PNG, JPG, BMP, TIFF, WebP, APNG or AVIF file.
+    - **Paste (Ctrl+V)**, **Copy image (Ctrl+C)** and **Show in folder.**
+    - **Settings:** Scale presets, Opacity, Transform (Rotate, Flip) and Reset.
     - **Always on Top**, **Pause / Play (Space)** (only for animations).
-    - **Close window (Esc):** Close this window. Closing the last one quits unless the dashboard is showing.
-    - **Quit GIF Overlay:** Close every window.
+    - **Close (Esc):** Close this window. Closing the last one quits unless the dashboard is showing.
+    - **Quit:** Close every window.
 - **Keys:** `Esc` close, `Shift` + mouse wheel opacity, `Space` pause, `Left` / `Right` previous / next frame, `-` / `+` GIF speed (0.25x to 4x, also in the right-click menu), hover an animation for the frame counter and progress bar, `Up` / `Down` opacity, `Ctrl+C` copy the image, `Ctrl+V` paste, `Ctrl+O` add images, `0` fit to screen, `1` show at 100% (a double-click on the image switches between the two), `Ctrl+Shift+C` copy the file itself (a GIF keeps moving when pasted into a chat), `Ctrl+Shift+T` reopen the window you closed last.
-- **Dashboard:** Ctrl+click, Shift+click or `Ctrl+A` selects several thumbnails; `Enter` opens them (up to 10), `Delete` removes them, `Ctrl+C` copies the files (and their paths as text). Right-click a thumbnail - Open, Show in folder, Copy file, Copy path, Remove; on empty space - Add image, Paste.
+- **Dashboard:** Ctrl+click, Shift+click or `Ctrl+A` selects several thumbnails; `Enter` opens them (up to 10), `Delete` removes them, `Ctrl+C` copies the files (and their paths as text). Right-click a thumbnail - Open, Show in folder, Copy file, Copy path, Remove; on empty space - Open, Paste.
 
 ## 🛠 Development
 
